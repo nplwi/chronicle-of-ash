@@ -368,7 +368,9 @@ export function travelToSettlement(
     };
   }
 
-  const ambush = Math.random() < 0.28;
+  const ambushChance =
+    slot.worldState.activeEvent?.kind === 'bandit_raid' ? 0.58 : 0.28;
+  const ambush = Math.random() < ambushChance;
   const ambushHpLoss = ambush ? Math.min(slot.character.vitals.hp - 1, 12) : 0;
   const ambushGoldLoss = ambush
     ? Math.min(slot.inventory.gold, Math.ceil(slot.inventory.gold * 0.1))

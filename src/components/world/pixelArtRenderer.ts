@@ -325,6 +325,30 @@ export function drawEntity(
     ctx.fillRect(cx - 7, cy - 10, 14, 10);
     ctx.fillStyle = '#F2A649';
     ctx.fillRect(cx - 2, cy - 7, 4, 4);
+  } else if (entity.kind === 'storage_chest') {
+    ctx.fillStyle = '#6B4C35';
+    ctx.fillRect(cx - 10, cy - 4, 20, 13);
+    ctx.fillStyle = '#8A6548';
+    ctx.fillRect(cx - 10, cy - 7, 20, 5);
+    ctx.fillStyle = '#A67C37';
+    ctx.fillRect(cx - 2, cy - 3, 4, 4);
+  } else if (entity.kind === 'player_stall') {
+    ctx.fillStyle = '#6B4C35';
+    ctx.fillRect(cx - 12, cy + 1, 24, 9);
+    ctx.fillStyle = '#3A5A40';
+    ctx.fillRect(cx - 12, cy - 10, 24, 9);
+    ctx.fillStyle = '#EAE2D3';
+    ctx.fillRect(cx - 6, cy - 10, 6, 9);
+    ctx.fillRect(cx + 6, cy - 10, 6, 9);
+  } else if (entity.kind === 'bounty_board') {
+    ctx.fillStyle = '#5E422E';
+    ctx.fillRect(cx - 10, cy - 14, 20, 16);
+    ctx.fillRect(cx - 2, cy + 2, 4, 9);
+    ctx.fillStyle = '#F4EFE6';
+    ctx.fillRect(cx - 8, cy - 12, 7, 9);
+    ctx.fillRect(cx + 1, cy - 10, 7, 8);
+    ctx.fillStyle = '#8B2635';
+    ctx.fillRect(cx - 6, cy - 10, 3, 2);
   }
 
   if (isHighlighted) {
@@ -665,4 +689,42 @@ export function drawProjectile(
   ctx.lineWidth = 1;
   ctx.stroke();
   ctx.restore();
+}
+
+export function drawCompanion(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  role: 'shieldbearer' | 'archer' | 'mage',
+  name: string,
+  timeMs: number
+) {
+  const gx = Math.round(x);
+  const gy = Math.round(y);
+  const bob = Math.sin(timeMs / 140 + gx) * 1.2;
+  const drawY = Math.round(gy + bob);
+
+  ctx.fillStyle = 'rgba(30, 27, 24, 0.3)';
+  ctx.beginPath();
+  ctx.ellipse(gx, gy + 9, 8, 3.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  const tunic =
+    role === 'shieldbearer'
+      ? '#4F5D6B'
+      : role === 'archer'
+        ? '#3A5A40'
+        : '#8B2635';
+
+  ctx.fillStyle = tunic;
+  ctx.fillRect(gx - 5, drawY - 4, 10, 10);
+  ctx.fillStyle = '#DFB995';
+  ctx.fillRect(gx - 4, drawY - 12, 8, 8);
+  ctx.fillStyle = '#4B3626';
+  ctx.fillRect(gx - 4, drawY - 14, 8, 3);
+
+  ctx.fillStyle = '#EAE2D3';
+  ctx.font = 'bold 8px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText(name.split(' ')[0] ?? role, gx, drawY - 17);
 }

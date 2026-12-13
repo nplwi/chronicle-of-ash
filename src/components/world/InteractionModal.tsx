@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { X } from 'lucide-react';
+import { sfxEngine } from '../../core/audio/sfxEngine';
 import { ITEM_TEMPLATES } from '../../core/data/items';
 import {
   CRAFTING_RECIPES,
@@ -13,6 +14,22 @@ import {
   SETTLEMENTS,
   travelToSettlement,
 } from '../../core/engine/economyEngine';
+import {
+  acceptBounty,
+  buyPlayerStallDeed,
+  buyStorageChestDeed,
+  cancelStallListing,
+  CHEST_DEED_PRICE,
+  depositToChest,
+  dismissCompanion,
+  ensureBounties,
+  getPropertyState,
+  HIREABLE_COMPANIONS,
+  hireCompanion,
+  listOnPlayerStall,
+  STALL_DEED_PRICE,
+  withdrawFromChest,
+} from '../../core/engine/sandboxEngine';
 import {
   consumeTemplateItems,
   getInventoryWeight,
@@ -63,8 +80,13 @@ export function InteractionModal({
   onDiscoverRace,
 }: InteractionModalProps) {
   const [travelNotice, setTravelNotice] = useState<string | null>(null);
+  const [stallPriceInput, setStallPriceInput] = useState<number>(15);
 
   if (!entity) return null;
+
+  const prop = getPropertyState(slot);
+  const activeCompanions = slot.companions ?? [];
+  const bounties = ensureBounties(slot);
 
   const { character, inventory, worldState } = slot;
   const stamina = character.vitals.stamina;
@@ -162,6 +184,245 @@ export function InteractionModal({
 
         {/* Body */}
         <div className="space-y-3 p-5 text-sm">
+          {entity.kind === 'storage_chest' && (
+            <div className="space-y-3">
+              {!prop.chestUnlocked ? (
+                <>
+                  <p className="text-xs text-[#5C5346]">
+                    Purchase a permanent Storage Chest Deed to store ores,
+                    timber, and spare gear safely without carry weight limits.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={inventory.gold < CHEST_DEED_PRICE}
+                    onClick={async () => {
+                      sfxEngine.playCoin();
+                      await onUpdateSlot((s) => buyStorageChestDeed(s));
+                    }}
+                    className="w-full border border-[#3A5A40] bg-[#3A5A40] px-4 py-2 text-xs font-semibold uppercase tracking-wider text-[#F4EFE6] hover:bg-[#2F4A34] disabled:opacity-45"
+                  >
+                    Buy Storage Chest Deed ({CHEST_DEED_PRICE}g)
+                  </button>
+                </>
+              ) : (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <h4 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#5C5346]">
+                      Pack ({currentWeight.toFixed(1)}/{inventory.maxWeight.toFixed(1)} st)
+                    </h4>
+                    <div className="max-h-[240px] space-y-1 overflow-y-auto pr-1">
+                      {inventory.items.map((item) => (
+                        <div
+                          key={item.id}
+                          className="flex items-center justify-between border border-[#C8BFA8] bg-[#EAE2D3] px-2 py-1 text-xs"
+                        >
+                          <span className="truncate">
+                            {item.name} x{item.quantity}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUpdateSlot((s) => depositToChest(s, item.id))
+                            }
+                            className="ml-1 shrink-0 border border-[#1E1B18] bg-[#F4EFE6] px-1.5 py-0.5 text-[10px]"
+                          >
+                            Store
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <h4 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#5C5346]">
+                      Chest ({prop.chestItems.length} stacks)
+                    </h4>
+                    <div className="max-h-[240px] space-y-1 overflow-y-auto pr-1">
+                      {prop.chestItems.length === 0 ? (
+                        <p className="text-xs italic text-[#5C5346]">Empty.</p>
+                      ) : (
+                        prop.chestItems.map((item) => (
+                          <div
+                            key={item.id}
+                            className="flex items-center justify-between border border-[#C8BFA8] bg-[#EAE2D3] px-2 py-1 text-xs"
+                          >
+                            <span className="truncate">
+                              {item.name} x{item.quantity}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={
+                                currentWeight + item.weight >
+                                inventory.maxWeight
+                              }
+                              onClick={() =>
+                                onUpdateSlot((s) =>
+                                  withdrawFromChest(s, item.id)
+                                )
+                              }
+                              className="ml-1 shrink-0 border border-[#3A5A40] bg-[#3A5A40] px-1.5 py-0.5 text-[10px] text-[#F4EFE6] disabled:opacity-40"
+                            >
+                              Take
+                            </button>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {entity.kind === 'player_stall' && (
+            <div className="space-y-3">
+              {!prop.stallOwned ? (
+                <>
+                  <p className="text-xs text-[#5C5346]">
+                    Purchase a Merchant Stall Deed to display crafted gear and
+                    loot. Townsfolk buy stocked items each passing day based on
+                    price and your CHA ({character.stats.cha}).
+                  </p>
+                  <button
+                    type="button"
+                    disabled={inventory.gold < STALL_DEED_PRICE}
+                    onClick={async () => {
+                      sfxEngine.playCoin();
+                      await onUpdateSlot((s) => buyPlayerStallDeed(s));
+                    }}
+                    className="w-full border border-[#3A5A40] bg-[#3A5A40] px-4 py-2 text-xs font-semibold uppercase tracking-wider text-[#F4EFE6] hover:bg-[#2F4A34] disabled:opacity-45"
+                  >
+                    Buy Merchant Stall Deed ({STALL_DEED_PRICE}g)
+                  </button>
+                </>
+              ) : (
+                <>
+                  <div className="flex items-center justify-between border-b border-[#C8BFA8] pb-2 text-xs">
+                    <span className="text-[#5C5346]">Asking Price (g):</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={999}
+                      value={stallPriceInput}
+                      onChange={(e) =>
+                        setStallPriceInput(Math.max(1, Number(e.target.value)))
+                      }
+                      className="w-20 border border-[#C8BFA8] bg-[#EAE2D3] px-2 py-0.5 font-mono text-xs"
+                    />
+                  </div>
+                  <div>
+                    <h4 className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-[#5C5346]">
+                      List Item from Pack
+                    </h4>
+                    <div className="max-h-[140px] space-y-1 overflow-y-auto pr-1">
+                      {inventory.items.map((item) => (
+                        <div
+                          key={item.id}
+                          className="flex items-center justify-between border border-[#C8BFA8] bg-[#EAE2D3]/60 px-2.5 py-1 text-xs"
+                        >
+                          <span className="truncate">
+                            {item.name} x{item.quantity}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUpdateSlot((s) =>
+                                listOnPlayerStall(s, item.id, stallPriceInput)
+                              )
+                            }
+                            className="border border-[#3A5A40] bg-[#3A5A40] px-2 py-0.5 font-mono text-[10px] text-[#F4EFE6]"
+                          >
+                            List @ {stallPriceInput}g
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="border-t border-[#C8BFA8] pt-2">
+                    <h4 className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-[#5C5346]">
+                      Active Stall Listings ({prop.stallListings.length})
+                    </h4>
+                    {prop.stallListings.length === 0 ? (
+                      <p className="text-xs italic text-[#5C5346]">
+                        No items listed for townsfolk yet.
+                      </p>
+                    ) : (
+                      <div className="max-h-[130px] space-y-1 overflow-y-auto pr-1">
+                        {prop.stallListings.map((l) => (
+                          <div
+                            key={l.id}
+                            className="flex items-center justify-between border border-[#C8BFA8] bg-[#EAE2D3] px-2.5 py-1 text-xs"
+                          >
+                            <span>
+                              {l.item.name} —{' '}
+                              <strong className="font-mono">
+                                {l.askingPrice}g
+                              </strong>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onUpdateSlot((s) =>
+                                  cancelStallListing(s, l.id)
+                                )
+                              }
+                              className="border border-[#C8BFA8] bg-[#F4EFE6] px-2 py-0.5 text-[10px]"
+                            >
+                              Reclaim
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          {entity.kind === 'bounty_board' && (
+            <div className="space-y-2.5">
+              <p className="text-xs text-[#5C5346]">
+                Hunting contracts posted by local bailiffs. Accept a contract
+                and slay the named Elite target in its wilderness zone.
+              </p>
+              {bounties.map((b) => (
+                <div
+                  key={b.id}
+                  className="border border-[#C8BFA8] bg-[#EAE2D3]/70 p-3 text-xs"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-display font-bold text-[#1E1B18]">
+                      {b.targetName}
+                    </span>
+                    <span className="font-mono text-[#3A5A40]">
+                      {b.rewardGold}g + {b.rewardRenown} Renown
+                    </span>
+                  </div>
+                  <div className="mt-1 flex items-center justify-between">
+                    <span className="text-[11px] text-[#5C5346]">
+                      Zone: {b.zoneName}
+                    </span>
+                    {b.status === 'available' ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateSlot((s) => acceptBounty(s, b.id))
+                        }
+                        className="border border-[#8B2635] bg-[#8B2635] px-2.5 py-1 text-[10px] font-semibold uppercase text-[#F4EFE6]"
+                      >
+                        Accept
+                      </button>
+                    ) : (
+                      <span className="font-mono text-[10px] uppercase text-[#A67C37]">
+                        {b.status}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
           {entity.kind === 'overland_gate' && (
             <div className="space-y-2.5">
               <p className="text-xs text-[#5C5346]">
@@ -865,6 +1126,75 @@ export function InteractionModal({
                   8h &middot; Full Stamina{character.race === 'golem' ? '' : ' & HP'}
                 </div>
               </button>
+
+              {/* Hireable Tavern Companions */}
+              <div className="border-t border-[#C8BFA8] pt-3">
+                <h4 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#5C5346]">
+                  Hireable Mercenaries ({activeCompanions.length}/2 Active)
+                </h4>
+                {activeCompanions.length > 0 && (
+                  <div className="mb-2 space-y-1">
+                    {activeCompanions.map((c) => (
+                      <div
+                        key={c.id}
+                        className="flex items-center justify-between border border-[#3A5A40] bg-[#3A5A40]/10 px-2.5 py-1.5 text-xs"
+                      >
+                        <span>
+                          <strong>{c.name}</strong> ({c.dailyWage}g/day)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateSlot((s) => dismissCompanion(s, c.id))
+                          }
+                          className="border border-[#8B2635] px-2 py-0.5 text-[10px] text-[#8B2635]"
+                        >
+                          Dismiss
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <div className="space-y-1.5">
+                  {HIREABLE_COMPANIONS.map((tpl) => {
+                    const fee = Math.max(
+                      10,
+                      Math.round(tpl.hireFee * (1 - shopDiscountPct / 100))
+                    );
+                    const alreadyHired = activeCompanions.some(
+                      (c) => c.role === tpl.role
+                    );
+                    return (
+                      <button
+                        key={tpl.role}
+                        type="button"
+                        disabled={
+                          alreadyHired ||
+                          activeCompanions.length >= 2 ||
+                          inventory.gold < fee
+                        }
+                        onClick={async () => {
+                          sfxEngine.playCoin();
+                          await onUpdateSlot((s) =>
+                            hireCompanion(s, tpl, shopDiscountPct)
+                          );
+                        }}
+                        className="w-full border border-[#C8BFA8] bg-[#EAE2D3] px-3 py-2 text-left text-xs hover:border-[#A67C37] disabled:opacity-45"
+                      >
+                        <div className="flex justify-between font-semibold">
+                          <span>{tpl.name}</span>
+                          <span className="font-mono">
+                            {fee}g (+{tpl.dailyWage}g/day)
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-[#5C5346]">
+                          {tpl.description}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
           )}
 

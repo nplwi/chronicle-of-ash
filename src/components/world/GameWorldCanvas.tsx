@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
+import { sfxEngine } from '../../core/audio/sfxEngine';
 import { SKILL_BY_ID } from '../../core/data/skills';
 import type { DerivedStats } from '../../core/engine/derivedStats';
 import type {
+  BountyContract,
   CharacterSkill,
+  CompanionState,
   RaceId,
   ToolKind,
 } from '../../core/types/saveSlot';
@@ -13,6 +16,7 @@ import {
 } from '../../core/world/monsters';
 import { WORLD_ZONES, type ZoneDefinition } from '../../core/world/zones';
 import {
+  drawCompanion,
   drawEntity,
   drawMonster,
   drawPlayer,
@@ -39,6 +43,7 @@ interface FloatingText {
 interface ActiveMonster {
   uid: string;
   archetype: MonsterArchetype;
+  bountyId?: string;
   spawnX: number;
   spawnY: number;
   x: number;
@@ -52,6 +57,13 @@ interface ActiveMonster {
   cooldownTimer: number;
   hitFlash: number;
   respawnTimer: number;
+}
+
+interface CompanionActor {
+  id: string;
+  x: number;
+  y: number;
+  cooldown: number;
 }
 
 interface ActiveProjectile {
@@ -77,12 +89,15 @@ interface GameWorldCanvasProps {
   mp: number;
   stamina: number;
   hotbar: (string | null)[];
+  companions: CompanionState[];
+  bounties: BountyContract[];
+  isBloodMoonNight: boolean;
   isModalOpen: boolean;
   onInteractEntity: (entity: WorldEntity) => void;
   onStrikeEntity: (entity: WorldEntity) => void;
   onNearbyEntityChange: (entity: WorldEntity | null) => void;
   onZoneTransition: (targetZoneId: string, targetZoneName: string) => void;
-  onMonsterDefeated: (archetype: MonsterArchetype) => void;
+  onMonsterDefeated: (archetype: MonsterArchetype, bountyId?: string) => void;
   onPlayerDamaged: (damage: number) => void;
   onUseActiveSkill: (
     skillId: string,
@@ -93,8 +108,12 @@ interface GameWorldCanvasProps {
   onUseHotbarItem: (templateId: string) => void;
 }
 
-function createZoneMonsters(zone: ZoneDefinition): ActiveMonster[] {
-  return zone.monsterSpawns
+function createZoneMonsters(
+  zone: ZoneDefinition,
+  bounties: BountyContract[] = [],
+  isBloodMoonNight = false
+): ActiveMonster[] {
+  const base: ActiveMonster[] = zone.monsterSpawns
     .map((sp, idx) => {
       const arch = MONSTER_ARCHETYPES[sp.archetypeId];
       if (!arch) return null;
@@ -119,6 +138,69 @@ function createZoneMonsters(zone: ZoneDefinition): ActiveMonster[] {
       };
     })
     .filter((m): m is ActiveMonster => Boolean(m));
+
+  // Spawn active Bounty Elite in this zone
+  for (const b of bounties) {
+    if (b.status === 'active' && b.zoneId === zone.id) {
+      const arch = MONSTER_ARCHETYPES[b.archetypeId];
+      if (arch) {
+        const sx = Math.floor(zone.cols * 0.65) * TILE_SIZE;
+        const sy = Math.floor(zone.rows * 0.5) * TILE_SIZE;
+        base.push({
+          uid: `bounty-${b.id}`,
+          bountyId: b.id,
+          archetype: {
+            ...arch,
+            name: b.targetName,
+            maxHp: Math.round(arch.maxHp * 1.5),
+            damage: Math.round(arch.damage * 1.25),
+            isBoss: true,
+          },
+          spawnX: sx,
+          spawnY: sy,
+          x: sx,
+          y: sy,
+          vx: 0,
+          vy: 0,
+          hp: Math.round(arch.maxHp * 1.5),
+          patrolAngle: 0,
+          patrolTimer: 1,
+          windupTimer: 0,
+          cooldownTimer: 0,
+          hitFlash: 0,
+          respawnTimer: 0,
+        });
+      }
+    }
+  }
+
+  // Blood Moon spawns a rare Lesser Demon in wilderness zones
+  if (isBloodMoonNight && zone.monsterSpawns.length > 0) {
+    const demon = MONSTER_ARCHETYPES.lesser_demon;
+    if (demon) {
+      const sx = Math.floor(zone.cols * 0.5) * TILE_SIZE;
+      const sy = Math.floor(zone.rows * 0.5) * TILE_SIZE;
+      base.push({
+        uid: `bloodmoon-${zone.id}`,
+        archetype: demon,
+        spawnX: sx,
+        spawnY: sy,
+        x: sx,
+        y: sy,
+        vx: 0,
+        vy: 0,
+        hp: demon.maxHp,
+        patrolAngle: 0,
+        patrolTimer: 1,
+        windupTimer: 0,
+        cooldownTimer: 0,
+        hitFlash: 0,
+        respawnTimer: 0,
+      });
+    }
+  }
+
+  return base;
 }
 
 function isTileBlocked(
@@ -177,6 +259,9 @@ export function GameWorldCanvas({
   mp,
   stamina,
   hotbar,
+  companions,
+  bounties,
+  isBloodMoonNight,
   isModalOpen,
   onInteractEntity,
   onStrikeEntity,
@@ -209,7 +294,8 @@ export function GameWorldCanvas({
     portalCooldown: 0.8,
     skillCooldowns: new Map<string, number>(),
     hitFlashes: new Map<string, number>(),
-    monsters: createZoneMonsters(initialZone),
+    monsters: createZoneMonsters(initialZone, bounties, isBloodMoonNight),
+    companionActors: [] as CompanionActor[],
     projectiles: [] as ActiveProjectile[],
     slashWaveTimer: 0,
     feedbacks: [] as FloatingText[],
@@ -228,6 +314,9 @@ export function GameWorldCanvas({
     mp,
     stamina,
     hotbar,
+    companions,
+    bounties,
+    isBloodMoonNight,
     isModalOpen,
     onInteractEntity,
     onStrikeEntity,
@@ -249,6 +338,9 @@ export function GameWorldCanvas({
     mp,
     stamina,
     hotbar,
+    companions,
+    bounties,
+    isBloodMoonNight,
     isModalOpen,
     onInteractEntity,
     onStrikeEntity,
@@ -278,7 +370,17 @@ export function GameWorldCanvas({
       st.z = 0;
       st.vz = 0;
       st.portalCooldown = 0.9;
-      st.monsters = createZoneMonsters(nextZone);
+      st.monsters = createZoneMonsters(
+        nextZone,
+        propsRef.current.bounties,
+        propsRef.current.isBloodMoonNight
+      );
+      st.companionActors = propsRef.current.companions.map((c, idx) => ({
+        id: c.id,
+        x: st.x - 18 * (idx + 1),
+        y: st.y + 10,
+        cooldown: 0,
+      }));
       st.projectiles = [];
       st.lastNearbyId = null;
       propsRef.current.onNearbyEntityChange(null);
@@ -304,6 +406,7 @@ export function GameWorldCanvas({
     kbY: number
   ) => {
     const st = stateRef.current;
+    sfxEngine.playHit();
     m.hp -= rawDmg;
     m.hitFlash = 0.14;
     m.vx += kbX;
@@ -326,7 +429,7 @@ export function GameWorldCanvas({
         color: '#A67C37',
         life: 1.1,
       });
-      propsRef.current.onMonsterDefeated(m.archetype);
+      propsRef.current.onMonsterDefeated(m.archetype, m.bountyId);
     }
   };
 
@@ -339,6 +442,7 @@ export function GameWorldCanvas({
     const swingDur = BASE_SWING_DURATION / ds.swingSpeedMultiplier;
     st.swingTimer = swingDur;
     st.swingCooldown = 0.28 / ds.swingSpeedMultiplier;
+    sfxEngine.playSwing();
 
     const dirVec =
       st.facing === 'right'
@@ -374,6 +478,7 @@ export function GameWorldCanvas({
       const ey = entity.ty * TILE_SIZE;
       if (Math.hypot(hitX - ex, hitY - ey) <= 26) {
         st.hitFlashes.set(entity.id, 0.14);
+        sfxEngine.playHit();
         const label =
           entity.kind === 'tree'
             ? '+Timber'
@@ -787,6 +892,80 @@ export function GameWorldCanvas({
         p.onPlayerDamaged(mitigated);
       }
 
+      // Companions AI (follow player & fight nearby monsters)
+      if (!p.isModalOpen && p.companions.length > 0) {
+        for (let idx = 0; idx < p.companions.length; idx++) {
+          const comp = p.companions[idx];
+          let actor = st.companionActors.find((a) => a.id === comp.id);
+          if (!actor) {
+            actor = {
+              id: comp.id,
+              x: st.x - 18 * (idx + 1),
+              y: st.y + 10,
+              cooldown: 0,
+            };
+            st.companionActors.push(actor);
+          }
+          if (actor.cooldown > 0) actor.cooldown = Math.max(0, actor.cooldown - dt);
+
+          // Find nearest living monster within 140px
+          let targetMonster: ActiveMonster | null = null;
+          let bestMDist = 140;
+          for (const m of st.monsters) {
+            if (m.hp <= 0) continue;
+            const d = Math.hypot(m.x - actor.x, m.y - actor.y);
+            if (d < bestMDist) {
+              bestMDist = d;
+              targetMonster = m;
+            }
+          }
+
+          if (targetMonster) {
+            const range = comp.role === 'shieldbearer' ? 28 : 115;
+            if (bestMDist > range) {
+              const dx = targetMonster.x - actor.x;
+              const dy = targetMonster.y - actor.y;
+              const len = Math.hypot(dx, dy) || 1;
+              const nx = actor.x + (dx / len) * 100 * dt;
+              const ny = actor.y + (dy / len) * 100 * dt;
+              if (canStandAt(zone, nx, actor.y, 0)) actor.x = nx;
+              if (canStandAt(zone, actor.x, ny, 0)) actor.y = ny;
+            } else if (actor.cooldown <= 0) {
+              actor.cooldown = comp.role === 'shieldbearer' ? 1.1 : 1.35;
+              if (comp.role === 'shieldbearer') {
+                damageMonster(targetMonster, comp.damage, false, 40, 0);
+              } else {
+                const dx = targetMonster.x - actor.x;
+                const dy = targetMonster.y - actor.y;
+                const len = Math.hypot(dx, dy) || 1;
+                st.projectiles.push({
+                  x: actor.x,
+                  y: actor.y,
+                  vx: (dx / len) * 190,
+                  vy: (dy / len) * 190,
+                  damage: comp.damage,
+                  fromPlayer: true,
+                  color: comp.role === 'mage' ? '#D96B27' : '#EAE2D3',
+                  radius: 3.5,
+                  life: 1.2,
+                });
+              }
+            }
+          } else {
+            // Follow player at offset
+            const targetX = st.x + (idx === 0 ? -24 : 24);
+            const targetY = st.y + 16;
+            const d = Math.hypot(targetX - actor.x, targetY - actor.y);
+            if (d > 14) {
+              const nx = actor.x + ((targetX - actor.x) / d) * 114 * dt;
+              const ny = actor.y + ((targetY - actor.y) / d) * 114 * dt;
+              if (canStandAt(zone, nx, actor.y, 0)) actor.x = nx;
+              if (canStandAt(zone, actor.x, ny, 0)) actor.y = ny;
+            }
+          }
+        }
+      }
+
       // Projectiles Update
       const remainingProj: ActiveProjectile[] = [];
       for (const proj of st.projectiles) {
@@ -931,7 +1110,17 @@ export function GameWorldCanvas({
         type Renderable =
           | { kind: 'entity'; y: number; entity: WorldEntity }
           | { kind: 'monster'; y: number; monster: ActiveMonster }
+          | { kind: 'companion'; y: number; actor: CompanionActor; comp: CompanionState }
           | { kind: 'player'; y: number };
+
+        const companionRenderables: Renderable[] = p.companions
+          .map((comp) => {
+            const actor = st.companionActors.find((a) => a.id === comp.id);
+            return actor
+              ? { kind: 'companion' as const, y: actor.y, actor, comp }
+              : null;
+          })
+          .filter((x): x is Extract<Renderable, { kind: 'companion' }> => Boolean(x));
 
         const renderables: Renderable[] = [
           ...zone.entities.map((entity) => ({
@@ -946,6 +1135,7 @@ export function GameWorldCanvas({
               y: monster.y,
               monster,
             })),
+          ...companionRenderables,
           { kind: 'player' as const, y: st.y },
         ];
         renderables.sort((a, b) => a.y - b.y);
@@ -961,6 +1151,15 @@ export function GameWorldCanvas({
               now,
               item.entity.id === nearestId,
               st.hitFlashes.has(item.entity.id)
+            );
+          } else if (item.kind === 'companion') {
+            drawCompanion(
+              ctx,
+              item.actor.x,
+              item.actor.y,
+              item.comp.role,
+              item.comp.name,
+              now
             );
           } else if (item.kind === 'monster') {
             const m = item.monster;

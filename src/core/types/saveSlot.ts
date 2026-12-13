@@ -146,12 +146,62 @@ export interface CityMarketState {
   listings: Record<string, MarketListing>;
 }
 
+export type WorldEventKind = 'famine_ironhold' | 'bandit_raid' | 'blood_moon';
+
+export interface WorldEventState {
+  id: string;
+  kind: WorldEventKind;
+  title: string;
+  description: string;
+  startDay: number;
+  endDay: number;
+}
+
 export interface WorldState {
   day: number;
   hour: number;
   weather: WeatherType;
   currentLocationId: string;
   cityMarkets: Record<string, CityMarketState>;
+  activeEvent?: WorldEventState | null;
+  lastProcessedDay?: number;
+}
+
+export interface StallListing {
+  id: string;
+  item: InventoryItem;
+  askingPrice: number;
+  listedDay: number;
+}
+
+export interface PropertyState {
+  chestUnlocked: boolean;
+  chestItems: InventoryItem[];
+  stallOwned: boolean;
+  stallListings: StallListing[];
+}
+
+export type CompanionRole = 'shieldbearer' | 'archer' | 'mage';
+
+export interface CompanionState {
+  id: string;
+  name: string;
+  role: CompanionRole;
+  dailyWage: number;
+  damage: number;
+  maxHp: number;
+  hp: number;
+}
+
+export interface BountyContract {
+  id: string;
+  targetName: string;
+  archetypeId: string;
+  zoneId: string;
+  zoneName: string;
+  rewardGold: number;
+  rewardRenown: number;
+  status: 'available' | 'active' | 'completed';
 }
 
 export type ChronicleCategory =
@@ -179,6 +229,9 @@ export interface SaveSlotData {
   character: CharacterState;
   inventory: InventoryState;
   chronicles: ChronicleEntry[];
+  property?: PropertyState;
+  companions?: CompanionState[];
+  bounties?: BountyContract[];
 }
 
 export interface DiscoveredRaceRecord {

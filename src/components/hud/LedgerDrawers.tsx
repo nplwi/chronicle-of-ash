@@ -8,6 +8,7 @@ import {
   User,
   X,
 } from 'lucide-react';
+import { sfxEngine } from '../../core/audio/sfxEngine';
 import { RACE_BY_ID } from '../../core/data/races';
 import { SKILL_BY_ID } from '../../core/data/skills';
 import { computeDerivedStats } from '../../core/engine/derivedStats';
@@ -504,7 +505,10 @@ export function LedgerDrawers({ activeTab, slot, onClose }: LedgerDrawersProps) 
                           {item.category === 'book' && (
                             <button
                               type="button"
-                              onClick={() => useItem(item.id)}
+                              onClick={() => {
+                                sfxEngine.playPageTurn();
+                                void useItem(item.id);
+                              }}
                               className="inline-flex items-center gap-1 border border-[#8B2635] bg-[#8B2635] px-2 py-1 text-[11px] font-semibold text-[#F4EFE6] hover:bg-[#721E2A]"
                             >
                               <BookOpen className="h-3 w-3" />

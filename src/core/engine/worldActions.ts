@@ -1,6 +1,8 @@
+import { sfxEngine } from '../audio/sfxEngine';
 import type { ItemTemplate } from '../data/items';
 import type { LocationAction } from '../data/locations';
 import { SKILL_BY_ID } from '../data/skills';
+import { processDailySandboxTick } from './sandboxEngine';
 import type {
   ChronicleCategory,
   ChronicleEntry,
@@ -288,7 +290,11 @@ export function applyWorldOutcome(
     text: finalChronicleText,
   };
 
-  return {
+  if (level > slot.character.level) {
+    sfxEngine.playLevelUp();
+  }
+
+  const nextSlot: SaveSlotData = {
     ...slot,
     updatedAt: new Date().toISOString(),
     worldState: {
@@ -332,6 +338,8 @@ export function applyWorldOutcome(
       100
     ),
   };
+
+  return processDailySandboxTick(nextSlot);
 }
 
 export function allocateStatPoint(

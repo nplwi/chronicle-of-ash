@@ -15,8 +15,11 @@ import {
   Sun,
   User,
   Utensils,
+  Volume2,
+  VolumeX,
   Zap,
 } from 'lucide-react';
+import { sfxEngine } from '../core/audio/sfxEngine';
 import { ITEM_TEMPLATES } from '../core/data/items';
 import { LOCATIONS } from '../core/data/locations';
 import { RACE_BY_ID } from '../core/data/races';
@@ -113,6 +116,7 @@ export function GameHud({ slot }: GameHudProps) {
   const [activeEntity, setActiveEntity] = useState<WorldEntity | null>(null);
   const [nearbyEntity, setNearbyEntity] = useState<WorldEntity | null>(null);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>(null);
+  const [sfxMuted, setSfxMuted] = useState(() => sfxEngine.isMuted());
 
   const { worldState, character, inventory } = slot;
   const location = LOCATIONS[worldState.currentLocationId];
@@ -214,20 +218,59 @@ export function GameHud({ slot }: GameHudProps) {
     }
   };
 
-  const handleMonsterDefeated = (arch: MonsterArchetype) => {
+  const handleMonsterDefeated = async (
+    arch: MonsterArchetype,
+    bountyId?: string
+  ) => {
     const gold =
       arch.goldMin +
       Math.floor(Math.random() * (arch.goldMax - arch.goldMin + 1));
     const drops = arch.dropTable
       .filter((d) => Math.random() < d.chance)
       .map((d) => d.item);
-    void recordCombatVictory({
+    await recordCombatVictory({
       monsterName: arch.name,
       xp: arch.xpReward,
       gold,
       drops,
       isBoss: arch.isBoss,
     });
+
+    if (bountyId) {
+      sfxEngine.playCoin();
+      await updateSlot((s) => {
+        const target = (s.bounties ?? []).find((b) => b.id === bountyId);
+        if (!target || target.status === 'completed') return s;
+        return {
+          ...s,
+          character: {
+            ...s.character,
+            reputation: {
+              ...s.character.reputation,
+              renown: s.character.reputation.renown + target.rewardRenown,
+            },
+          },
+          inventory: {
+            ...s.inventory,
+            gold: s.inventory.gold + target.rewardGold,
+          },
+          bounties: (s.bounties ?? []).map((b) =>
+            b.id === bountyId ? { ...b, status: 'completed' as const } : b
+          ),
+          chronicles: [
+            {
+              id: `chronicle-${s.slotId}-bounty-${Date.now()}`,
+              day: s.worldState.day,
+              hour: s.worldState.hour,
+              locationId: s.worldState.currentLocationId,
+              category: 'milestone' as const,
+              text: `Completed Bounty: ${target.targetName}! Claimed ${target.rewardGold}g and +${target.rewardRenown} Renown.`,
+            },
+            ...s.chronicles,
+          ].slice(0, 100),
+        };
+      });
+    }
   };
 
   const handlePlayerDamaged = (damage: number) => {
@@ -311,6 +354,11 @@ export function GameHud({ slot }: GameHudProps) {
         mp={character.vitals.mp}
         stamina={character.vitals.stamina}
         hotbar={hotbar}
+        companions={slot.companions ?? []}
+        bounties={slot.bounties ?? []}
+        isBloodMoonNight={
+          worldState.activeEvent?.kind === 'blood_moon' && !daytime
+        }
         isModalOpen={Boolean(activeEntity) || Boolean(drawerTab)}
         onInteractEntity={(entity) => setActiveEntity(entity)}
         onStrikeEntity={handleStrikeEntity}
@@ -488,6 +536,20 @@ export function GameHud({ slot }: GameHudProps) {
 
           <button
             type="button"
+            onClick={() => setSfxMuted(sfxEngine.toggleMute())}
+            title={sfxMuted ? 'Unmute Audio SFX' : 'Mute Audio SFX'}
+            className="inline-flex items-center gap-1 border border-[#C8BFA8] bg-[#F4EFE6]/93 px-2 py-1.5 text-xs font-semibold text-[#1E1B18] shadow-sm transition-colors hover:bg-[#EAE2D3]"
+            aria-label={sfxMuted ? 'Unmute SFX' : 'Mute SFX'}
+          >
+            {sfxMuted ? (
+              <VolumeX className="h-3.5 w-3.5 text-[#8B2635]" />
+            ) : (
+              <Volume2 className="h-3.5 w-3.5 text-[#3A5A40]" />
+            )}
+          </button>
+
+          <button
+            type="button"
             onClick={saveAndReturnToSlots}
             disabled={isLoading}
             className="inline-flex items-center gap-1.5 border border-[#1E1B18] bg-[#F4EFE6]/93 px-2.5 py-1.5 text-xs font-semibold text-[#1E1B18] shadow-sm transition-colors hover:bg-[#1E1B18] hover:text-[#F4EFE6] disabled:opacity-50"
@@ -496,6 +558,17 @@ export function GameHud({ slot }: GameHudProps) {
             <span>[ESC] Save &amp; Slots</span>
           </button>
         </nav>
+
+        {worldState.activeEvent && (
+          <div className="max-w-xs border border-[#8B2635] bg-[#F4EFE6]/95 px-2.5 py-1 text-right text-[11px] shadow-sm">
+            <span className="font-display font-bold text-[#8B2635]">
+              {worldState.activeEvent.title}:
+            </span>{' '}
+            <span className="text-[#5C5346]">
+              {worldState.activeEvent.description}
+            </span>
+          </div>
+        )}
       </header>
 
       {/* BOTTOM-CENTER HOTBAR, CONTEXT PROMPT & CONTROL PILL */}

@@ -59,6 +59,7 @@ export interface SlotManagerState {
   saveActiveSlot: () => Promise<void>;
   saveAndReturnToSlots: () => Promise<void>;
   deleteSlot: (slotId: SlotId) => Promise<void>;
+  importSlot: (slotId: SlotId, rawJson: string) => Promise<void>;
   discoverRace: (raceId: RaceId, slotId: SlotId) => Promise<void>;
   performAction: (action: LocationAction) => Promise<void>;
   applyOutcome: (input: WorldOutcomeInput) => Promise<void>;
@@ -272,6 +273,41 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => (
         isLoading: false,
         error:
           err instanceof Error ? err.message : 'Failed to burn world ledger.',
+      });
+    }
+  },
+
+  importSlot: async (slotId, rawJson) => {
+    setState({ isLoading: true, error: null });
+    try {
+      const parsed = JSON.parse(rawJson) as Partial<SaveSlotData>;
+      if (
+        !parsed ||
+        !parsed.character?.name ||
+        !parsed.worldState ||
+        !parsed.inventory
+      ) {
+        throw new Error('Invalid Chronicle of Ash save ledger JSON.');
+      }
+      const normalized: SaveSlotData = {
+        ...(parsed as SaveSlotData),
+        slotId,
+        updatedAt: new Date().toISOString(),
+      };
+      await set(slotStorageKey(slotId), normalized);
+      await getState().discoverRace(normalized.character.race, slotId);
+      setState((state) => ({
+        isLoading: false,
+        slots: {
+          ...state.slots,
+          [slotId]: normalized,
+        },
+      }));
+    } catch (err) {
+      setState({
+        isLoading: false,
+        error:
+          err instanceof Error ? err.message : 'Failed to import ledger JSON.',
       });
     }
   },

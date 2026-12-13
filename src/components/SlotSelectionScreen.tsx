@@ -1,12 +1,14 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   BookOpen,
   Calendar,
   Coins,
+  Download,
   Feather,
   Flame,
   ScrollText,
   Trash2,
+  Upload,
   User,
 } from 'lucide-react';
 import { RACE_BY_ID } from '../core/data/races';
@@ -27,6 +29,7 @@ interface SlotCardProps {
   onCreate: (slotId: SlotId, name: string) => void;
   onLoad: (slotId: SlotId) => void;
   onDelete: (slotId: SlotId) => void;
+  onImport: (slotId: SlotId, rawJson: string) => void;
 }
 
 function SlotLedgerCard({
@@ -36,9 +39,37 @@ function SlotLedgerCard({
   onCreate,
   onLoad,
   onDelete,
+  onImport,
 }: SlotCardProps) {
   const [nameInput, setNameInput] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        onImport(slotId, reader.result);
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  const handleExport = () => {
+    if (!slot) return;
+    const blob = new Blob([JSON.stringify(slot, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `chronicle-of-ash-ledger-${slotId}-${slot.character.name.toLowerCase().replace(/\s+/g, '-')}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -94,6 +125,22 @@ function SlotLedgerCard({
             className="w-full border border-[#1E1B18] bg-[#1E1B18] px-4 py-2 font-display text-xs font-semibold tracking-wider text-[#F4EFE6] uppercase transition-colors hover:border-[#8B2635] hover:bg-[#8B2635] disabled:cursor-not-allowed disabled:opacity-45"
           >
             Inscribe Ledger {ROMAN_NUMERALS[slotId]}
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="application/json,.json"
+            onChange={handleFileChange}
+            className="hidden"
+          />
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={isBusy}
+            className="flex w-full items-center justify-center gap-1.5 border border-[#C8BFA8] bg-[#F4EFE6] px-3 py-1.5 text-xs text-[#5C5346] transition-colors hover:border-[#A67C37] hover:text-[#1E1B18]"
+          >
+            <Upload className="h-3.5 w-3.5" />
+            <span>Import JSON Backup</span>
           </button>
         </form>
       </article>
@@ -186,6 +233,34 @@ function SlotLedgerCard({
           Open World Ledger
         </button>
 
+        <div className="flex gap-1.5">
+          <button
+            type="button"
+            onClick={handleExport}
+            disabled={isBusy}
+            className="flex flex-1 items-center justify-center gap-1 border border-[#C8BFA8] bg-[#EAE2D3]/70 px-2 py-1.5 text-xs text-[#1E1B18] transition-colors hover:border-[#A67C37]"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>Export JSON</span>
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="application/json,.json"
+            onChange={handleFileChange}
+            className="hidden"
+          />
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={isBusy}
+            className="flex flex-1 items-center justify-center gap-1 border border-[#C8BFA8] bg-[#EAE2D3]/70 px-2 py-1.5 text-xs text-[#1E1B18] transition-colors hover:border-[#A67C37]"
+          >
+            <Upload className="h-3.5 w-3.5" />
+            <span>Import JSON</span>
+          </button>
+        </div>
+
         {!confirmDelete ? (
           <button
             type="button"
@@ -232,6 +307,7 @@ export function SlotSelectionScreen() {
     createSlot,
     loadSlot,
     deleteSlot,
+    importSlot,
   } = useSlotManager();
   const [compendiumOpen, setCompendiumOpen] = useState(false);
 
@@ -292,6 +368,7 @@ export function SlotSelectionScreen() {
               onCreate={createSlot}
               onLoad={loadSlot}
               onDelete={deleteSlot}
+              onImport={importSlot}
             />
           ))}
         </section>

@@ -16,71 +16,107 @@ export const RACE_CATALOG: RaceDefinition[] = [
     epigraph: 'Adaptable, unremarkable, persistent.',
     description:
       'Neither forged by ember nor rooted in mire, humans endure through grit, trade, and sheer stubbornness across the ash-blown marches.',
-    traits: ['Balanced starting attributes', 'No inherent elemental affinity'],
+    traits: ['Balanced starting attributes', 'Welcomed at all lawful gates'],
     originHint: 'Default mortal lineage at the start of any chronicle.',
   },
   {
-    id: 'ashborn',
-    name: 'Ashborn',
-    epigraph: 'Cinder in the marrow, smoke in the breath.',
+    id: 'vampire',
+    name: 'Vampire',
+    epigraph: 'Pale fangs beneath the moon, ash beneath the sun.',
     description:
-      'Mortals whose bloodlines—or survival through kiln-storms—have fused with living cinders. Their skin carries faint charcoal veining.',
-    traits: ['Heat & ashfall resilience', 'Heightened vitality under hardship'],
-    originHint: 'Discovered through prolonged exposure to the Cinder Wastes.',
+      'Blood-sworn immortals who drink vitality from every strike. Deadly under night skies, yet seared by daylight.',
+    traits: [
+      '15% Melee Lifesteal & Night Surge (18:00–05:59)',
+      'Daylight Burn (06:00–17:59) & Blood Thirst',
+    ],
+    originHint: 'Altar Metamorphosis: Lv. 20+, Blood Vial + AGI >= 15.',
   },
   {
-    id: 'ironkin',
-    name: 'Ironkin',
-    epigraph: 'Riveted sinew and cold slag.',
+    id: 'dwarf',
+    name: 'Dwarf',
+    epigraph: 'Hammer-calloused and steady as granite.',
     description:
-      'Descendants of ancient forge-bound guilds whose bones calcified with bog-iron. Slow to bleed, slower to trust.',
-    traits: ['Dense natural poise', 'Reduced stamina drain during labor'],
-    originHint: 'Discovered in the deep quarry settlements.',
+      'Stout mountain-folk of Ironhold whose ancestors tempered bog-iron in volcanic vents.',
+    traits: [
+      '+1 Crafting Quality Tier & Poison/Fire Resistance',
+      'Slightly slower walking pace',
+    ],
+    originHint: 'Altar Metamorphosis: Lv. 15+, STR >= 15 & VIT >= 15.',
   },
   {
-    id: 'mirefolk',
-    name: 'Mirefolk',
-    epigraph: 'Silent steps over drowned reeds.',
+    id: 'elf',
+    name: 'Elf',
+    epigraph: 'Keen eyes through the canopy mist.',
     description:
-      'Pale, keen-eyed wanderers of the salt marshes who read weather in the taste of the wind and seldom waste a spoken word.',
-    traits: ['Sure-footed in fog and rain', 'Acute foraging instinct'],
-    originHint: 'Discovered along the Fenwater crossings.',
+      'Slender, long-lived denizens of Sylvanreach attuned to bowstring and arcane resonance.',
+    traits: [
+      '+15% Magic/Ranged Accuracy & MP Surge',
+      'Lower base Max HP (-15%)',
+    ],
+    originHint: 'Altar Metamorphosis: Lv. 15+, AGI >= 15 & INT >= 15.',
   },
   {
-    id: 'thornbound',
-    name: 'Thornbound',
-    epigraph: 'Bark-scarred and patient as winter.',
+    id: 'ogre',
+    name: 'Ogre',
+    epigraph: 'Two-handed iron swung like kindling.',
     description:
-      'Those marked by the old briar-shrines; small brambles knit into their calluses, granting quiet endurance at the cost of warmth.',
-    traits: ['Natural wound clotting', 'Slower hunger accumulation'],
-    originHint: 'Discovered within the overgrown borderlands.',
+      'Towering brutes of terrifying muscle. Their appetites are bottomless and human breastplates split across their shoulders.',
+    traits: [
+      '+50% Max HP & Wields 2H Weapons in 1H',
+      'Cannot wear standard human armor; 2.5x Hunger drain',
+    ],
+    originHint: 'Altar Metamorphosis: Lv. 25+, Ogre Mutagen + STR >= 25.',
   },
   {
-    id: 'hollowed',
-    name: 'Hollowed',
-    epigraph: 'An empty ledger waiting for ink.',
+    id: 'goblin',
+    name: 'Goblin',
+    epigraph: 'Quick fingers in the alleyways.',
     description:
-      'Rare souls who returned from the brink with their pulse halved and their memories thinned to parchment.',
-    traits: ['Unnerving composure', 'Unusual affinity for forgotten relics'],
-    originHint: 'Discovered only by surviving mortal peril.',
+      'Wiry, sharp-eared scavengers who thrive on scraps, ambush crits, and unseen passages.',
+    traits: [
+      '+20% Stealth & +8% Crit Chance',
+      'Lower lawful town reputation',
+    ],
+    originHint: 'Altar Metamorphosis: Lv. 10+, DEX >= 14 & AGI >= 14.',
   },
   {
     id: 'skeleton',
     name: 'Skeleton',
     epigraph: 'Dry bone needs neither bread nor sleep.',
     description:
-      'An animated frame of sun-bleached bone held together by stubborn will. Immune to starvation, though brittle against heavy blows.',
-    traits: ['Immune to starvation', 'No natural warmth'],
-    originHint: 'Discovered in ancient ossuaries and ash-crypts.',
+      'An animated frame of sun-bleached bone held together by necromantic will. Barred from lawful human gates.',
+    traits: [
+      'Immune to Hunger, Poison, Bleeding & Sleep',
+      'Barred from lawful human gates; weak to holy damage',
+    ],
+    originHint:
+      'Altar Metamorphosis: Lv. 20+, Cursed Skull + Dark Necromancy skill.',
+  },
+  {
+    id: 'minotaur',
+    name: 'Minotaur',
+    epigraph: 'Horns lowered, iron rattling.',
+    description:
+      'Horned juggernauts built for devastating charges and heavy plate, demanding constant rations.',
+    traits: [
+      'Devastating Melee Charge & +5 Heavy Armor Mastery',
+      'High Hunger drain (1.8x)',
+    ],
+    originHint:
+      'Altar Metamorphosis: Lv. 25+, Minotaur Horn + STR >= 22 & VIT >= 20.',
   },
   {
     id: 'golem',
     name: 'Golem',
     epigraph: 'Kiln-fired clay and bound slate.',
     description:
-      'A heavy construct of mortar, slag, and carved stone. Feels no hunger, enduring endless labor at the cost of agility.',
-    traits: ['Immune to starvation', 'High natural poise'],
-    originHint: 'Discovered in forgotten foundry vaults.',
+      'A towering construct of mortar, slag, and carved stone. Feels no hunger and mends itself with Mana Cores.',
+    traits: [
+      '+14 Physical Armor & Zero Hunger',
+      'Restores HP using Monster/Mana Cores instead of food',
+    ],
+    originHint:
+      'Altar Metamorphosis: Lv. 30+, Ancient Core + INT >= 20 & VIT >= 25.',
   },
 ];
 

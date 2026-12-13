@@ -90,6 +90,27 @@ export const LOCATIONS: Record<string, LocationDefinition> = {
     description: 'A smoldering tear in the earth where lesser demons guard Malakor, Archdemon of Ash.',
     actions: [],
   },
+  ironhold: {
+    id: 'ironhold',
+    name: 'Ironhold',
+    region: 'Dwarven Mountain Fortress',
+    description: 'Granite bastions and roaring blast-forges carved into the northern peaks.',
+    actions: [],
+  },
+  sylvanreach: {
+    id: 'sylvanreach',
+    name: 'Sylvanreach',
+    region: 'Elven Canopy Village',
+    description: 'Elevated timber walkways woven among ancient ash-boughs and herb gardens.',
+    actions: [],
+  },
+  shadowport: {
+    id: 'shadowport',
+    name: 'Shadowport',
+    region: 'Lawless Black-Market Harbor',
+    description: 'A fog-shrouded smuggling port welcoming exiles, undead, and forbidden lore.',
+    actions: [],
+  },
 };
 
 export const DEFAULT_LOCATION_ID = 'ashford_outskirts';

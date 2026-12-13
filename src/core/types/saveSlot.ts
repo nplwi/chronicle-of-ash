@@ -2,12 +2,13 @@ export type SlotId = 1 | 2 | 3;
 
 export type RaceId =
   | 'human'
-  | 'ashborn'
-  | 'ironkin'
-  | 'mirefolk'
-  | 'thornbound'
-  | 'hollowed'
+  | 'vampire'
+  | 'dwarf'
+  | 'elf'
+  | 'ogre'
+  | 'goblin'
   | 'skeleton'
+  | 'minotaur'
   | 'golem';
 
 export type WeatherType = 'clear' | 'overcast' | 'rain' | 'ashfall' | 'fog';
@@ -86,7 +87,16 @@ export type ItemCategory =
   | 'book'
   | 'misc';
 
-export type ToolKind = 'hatchet' | 'pickaxe' | 'broom' | 'sword' | 'axe' | 'staff';
+export type ToolKind =
+  | 'hatchet'
+  | 'pickaxe'
+  | 'broom'
+  | 'sword'
+  | 'axe'
+  | 'staff'
+  | 'bow';
+
+export type ItemQuality = 'Crude' | 'Standard' | 'Fine' | 'Masterwork';
 
 export interface InventoryItem {
   id: string;
@@ -99,11 +109,17 @@ export interface InventoryItem {
   toolKind?: ToolKind;
   attackDamage?: number;
   defense?: number;
+  isTwoHanded?: boolean;
+  quality?: ItemQuality;
+  durability?: number;
+  maxDurability?: number;
   teachesSkillId?: string;
   studyHours?: number;
   sellPrice?: number;
   restoreHunger?: number;
   restoreHp?: number;
+  restoreMp?: number;
+  restoreStamina?: number;
   description: string;
 }
 

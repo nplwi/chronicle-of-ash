@@ -26,13 +26,14 @@ interface RacePalette {
 
 const RACE_PALETTES: Record<RaceId, RacePalette> = {
   human: { skin: '#DFB995', hair: '#4B3626', accent: '#8B2635' },
-  ashborn: { skin: '#9E9389', hair: '#2B2421', accent: '#D96B27' },
-  ironkin: { skin: '#8D959C', hair: '#454C52', accent: '#A67C37' },
-  mirefolk: { skin: '#B7C4B3', hair: '#2E4036', accent: '#3A5A40' },
-  thornbound: { skin: '#9C8E75', hair: '#3B5233', accent: '#688B4B' },
-  hollowed: { skin: '#D8D3C8', hair: '#69645B', accent: '#5C5346' },
+  vampire: { skin: '#E6DDD8', hair: '#1E1B18', accent: '#8B2635' },
+  dwarf: { skin: '#D4A582', hair: '#8A4F2B', accent: '#A67C37' },
+  elf: { skin: '#E5CFAF', hair: '#D9C27E', accent: '#3A5A40' },
+  ogre: { skin: '#7C8B5C', hair: '#2B2421', accent: '#6B4C35' },
+  goblin: { skin: '#678C4D', hair: '#2E3B25', accent: '#A67C37' },
   skeleton: { skin: '#EAE4D7', hair: '#C8BFA8', accent: '#8B2635' },
-  golem: { skin: '#7C7870', hair: '#57534C', accent: '#A67C37' },
+  minotaur: { skin: '#6B442E', hair: '#2B2421', accent: '#8B2635' },
+  golem: { skin: '#7C7870', hair: '#57534C', accent: '#D96B27' },
 };
 
 export function drawTile(
@@ -282,7 +283,6 @@ export function drawEntity(
     ctx.fillStyle = '#D6D2C9';
     ctx.fillRect(cx + 8, cy - 10, 2, 14);
   } else if (entity.kind === 'trainer_smith') {
-    // Master Torin in leather apron & smith hammer
     ctx.fillStyle = '#6B4C35';
     ctx.fillRect(cx - 7, cy - 4, 14, 14);
     ctx.fillStyle = '#DFB995';
@@ -293,6 +293,38 @@ export function drawEntity(
     ctx.fillRect(cx + 7, cy - 8, 5, 4);
     ctx.fillStyle = '#5E422E';
     ctx.fillRect(cx + 9, cy - 4, 2, 10);
+  } else if (entity.kind === 'anvil') {
+    ctx.fillStyle = '#5E422E';
+    ctx.fillRect(cx - 8, cy + 2, 16, 8);
+    ctx.fillStyle = '#4F4C48';
+    ctx.fillRect(cx - 10, cy - 6, 20, 8);
+    ctx.fillStyle = '#7C7870';
+    ctx.fillRect(cx - 12, cy - 8, 24, 4);
+  } else if (entity.kind === 'alchemy_table') {
+    ctx.fillStyle = '#6B4C35';
+    ctx.fillRect(cx - 11, cy - 3, 22, 12);
+    ctx.fillStyle = '#3A5A40';
+    ctx.fillRect(cx - 7, cy - 9, 5, 6);
+    ctx.fillStyle = '#8B2635';
+    ctx.fillRect(cx + 2, cy - 10, 5, 7);
+    ctx.fillStyle = '#D96B27';
+    ctx.fillRect(cx - 1, cy - 7, 2, 4);
+  } else if (entity.kind === 'overland_gate') {
+    ctx.fillStyle = '#5E422E';
+    ctx.fillRect(cx - 12, cy - 14, 4, 22);
+    ctx.fillRect(cx + 8, cy - 14, 4, 22);
+    ctx.fillStyle = '#8A6548';
+    ctx.fillRect(cx - 14, cy - 16, 28, 5);
+    ctx.fillStyle = '#A67C37';
+    ctx.fillRect(cx - 4, cy - 14, 8, 2);
+  } else if (entity.kind === 'blood_altar') {
+    const pulse = 0.6 + 0.4 * Math.sin(timeMs / 240);
+    ctx.fillStyle = '#3E3A35';
+    ctx.fillRect(cx - 12, cy - 6, 24, 16);
+    ctx.fillStyle = `rgba(139, 38, 53, ${pulse})`;
+    ctx.fillRect(cx - 7, cy - 10, 14, 10);
+    ctx.fillStyle = '#F2A649';
+    ctx.fillRect(cx - 2, cy - 7, 4, 4);
   }
 
   if (isHighlighted) {
@@ -351,6 +383,18 @@ function drawToolSprite(
     ctx.fillRect(x - 2, y - 1.5, 16, 3);
     ctx.fillStyle = '#D96B27';
     ctx.fillRect(x + 13, y - 3, 4, 6);
+  } else if (tool === 'bow') {
+    ctx.strokeStyle = '#8A6548';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(x + 2, y, 8, -1.1, 1.1);
+    ctx.stroke();
+    ctx.strokeStyle = '#EAE2D3';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x + 6, y - 7);
+    ctx.lineTo(x + 6, y + 7);
+    ctx.stroke();
   }
 }
 
@@ -385,19 +429,44 @@ export function drawPlayer(
   ctx.fillRect(gx - 5, Math.round(drawY + 5 + stride), 4, 5);
   ctx.fillRect(gx + 1, Math.round(drawY + 5 - stride), 4, 5);
 
-  ctx.fillStyle = '#8F826F';
-  ctx.fillRect(gx - 6, drawY - 4, 12, 10);
+  const isLarge = player.race === 'ogre' || player.race === 'minotaur' || player.race === 'golem';
+  const bodyW = isLarge ? 16 : 12;
+  const halfB = bodyW / 2;
+
+  ctx.fillStyle = player.race === 'golem' ? '#57534C' : player.race === 'skeleton' ? '#D6D0C4' : '#8F826F';
+  ctx.fillRect(gx - halfB, drawY - 4, bodyW, 10);
   ctx.fillStyle = palette.accent;
-  ctx.fillRect(gx - 6, drawY + 2, 12, 2);
+  ctx.fillRect(gx - halfB, drawY + 2, bodyW, 2);
+  if (player.race === 'golem') {
+    ctx.fillStyle = '#D96B27';
+    ctx.fillRect(gx - 2, drawY - 2, 4, 4);
+  }
 
   ctx.fillStyle = palette.skin;
   ctx.fillRect(gx - 5, drawY - 13, 10, 9);
+
+  // Elf/Goblin pointed ears
+  if (player.race === 'elf' || player.race === 'goblin') {
+    ctx.fillRect(gx - 7, drawY - 11, 2, 3);
+    ctx.fillRect(gx + 5, drawY - 11, 2, 3);
+  }
+  // Minotaur horns
+  if (player.race === 'minotaur') {
+    ctx.fillStyle = '#EAE2D3';
+    ctx.fillRect(gx - 8, drawY - 15, 3, 4);
+    ctx.fillRect(gx + 5, drawY - 15, 3, 4);
+  }
+  // Dwarf beard
+  if (player.race === 'dwarf' && player.facing !== 'up') {
+    ctx.fillStyle = palette.hair;
+    ctx.fillRect(gx - 4, drawY - 6, 8, 5);
+  }
 
   ctx.fillStyle = palette.hair;
   ctx.fillRect(gx - 5, drawY - 15, 10, 4);
 
   if (player.facing !== 'up') {
-    ctx.fillStyle = '#1E1B18';
+    ctx.fillStyle = player.race === 'vampire' ? '#8B2635' : '#1E1B18';
     if (player.facing === 'down') {
       ctx.fillRect(gx - 3, drawY - 9, 2, 2);
       ctx.fillRect(gx + 1, drawY - 9, 2, 2);

@@ -1,5 +1,18 @@
+import { useState } from 'react';
 import { X } from 'lucide-react';
 import { ITEM_TEMPLATES } from '../../core/data/items';
+import {
+  CRAFTING_RECIPES,
+  craftRecipe,
+  repairGearItem,
+} from '../../core/engine/craftingEngine';
+import {
+  buyFromCityMarket,
+  ensureCityMarket,
+  sellToCityMarket,
+  SETTLEMENTS,
+  travelToSettlement,
+} from '../../core/engine/economyEngine';
 import {
   consumeTemplateItems,
   getInventoryWeight,
@@ -7,8 +20,13 @@ import {
   mergeInventoryItem,
   type WorldOutcomeInput,
 } from '../../core/engine/worldActions';
-import type { SaveSlotData, ToolKind } from '../../core/types/saveSlot';
+import type { RaceId, SaveSlotData, ToolKind } from '../../core/types/saveSlot';
 import type { WorldEntity } from '../../core/world/ashfordMap';
+import {
+  checkEvolutionRequirements,
+  performMetamorphosis,
+  RACE_EVOLUTIONS,
+} from '../../core/world/raceEvolution';
 
 interface InteractionModalProps {
   entity: WorldEntity | null;
@@ -17,8 +35,8 @@ interface InteractionModalProps {
   shopDiscountPct: number;
   onClose: () => void;
   onApplyOutcome: (input: WorldOutcomeInput) => Promise<void>;
-  onSellItem: (itemId: string, quantity?: number) => Promise<void>;
   onUpdateSlot: (updater: (slot: SaveSlotData) => SaveSlotData) => Promise<void>;
+  onDiscoverRace: (raceId: RaceId) => Promise<void>;
 }
 
 const BOOK_STOCK: { key: keyof typeof ITEM_TEMPLATES; basePrice: number }[] = [
@@ -41,14 +59,17 @@ export function InteractionModal({
   shopDiscountPct,
   onClose,
   onApplyOutcome,
-  onSellItem,
   onUpdateSlot,
+  onDiscoverRace,
 }: InteractionModalProps) {
+  const [travelNotice, setTravelNotice] = useState<string | null>(null);
+
   if (!entity) return null;
 
-  const { character, inventory } = slot;
+  const { character, inventory, worldState } = slot;
   const stamina = character.vitals.stamina;
   const currentWeight = getInventoryWeight(inventory.items);
+  const currentCityId = worldState.currentLocationId;
 
   const discounted = (base: number) =>
     Math.max(1, Math.round(base * (1 - shopDiscountPct / 100)));
@@ -57,19 +78,6 @@ export function InteractionModal({
     await onApplyOutcome(input);
     onClose();
   };
-
-  const sellableItems = inventory.items.filter(
-    (item) => (item.sellPrice ?? 0) > 0 && !item.equipSlot
-  );
-
-  const merchantStock: { key: keyof typeof ITEM_TEMPLATES; basePrice: number }[] =
-    [
-      { key: 'broom', basePrice: 12 },
-      { key: 'rusty_hatchet', basePrice: 18 },
-      { key: 'chipped_pickaxe', basePrice: 20 },
-      { key: 'rusty_shortsword', basePrice: 28 },
-      { key: 'leather_jerkin', basePrice: 36 },
-    ];
 
   const countTemplate = (tplId: string) =>
     inventory.items
@@ -101,9 +109,31 @@ export function InteractionModal({
       chronicleText:
         stolenGold > 0
           ? `Dozed in the tavern alleyway for 4 hours, but a cutpurse lifted ${stolenGold}g from your belt.`
-          : 'Rested behind The Cindered Tankard for 4 hours without incident.',
+          : 'Rested behind the inn for 4 hours without incident.',
     });
   };
+
+  // Dynamic City Market state
+  const cityMarket = ensureCityMarket(
+    worldState.cityMarkets,
+    currentCityId,
+    worldState.day
+  );
+  const sellableItems = inventory.items.filter(
+    (item) => (item.sellPrice ?? 0) > 0 && !item.equipSlot
+  );
+
+  // Crafting Workbench recipes
+  const stationRecipes =
+    entity.kind === 'anvil'
+      ? CRAFTING_RECIPES.filter((r) => r.station === 'anvil')
+      : entity.kind === 'alchemy_table'
+        ? CRAFTING_RECIPES.filter((r) => r.station === 'alchemy_table')
+        : [];
+
+  const repairableItems = inventory.items.filter(
+    (i) => i.maxDurability && (i.durability ?? i.maxDurability) < i.maxDurability
+  );
 
   return (
     <div
@@ -132,12 +162,295 @@ export function InteractionModal({
 
         {/* Body */}
         <div className="space-y-3 p-5 text-sm">
+          {entity.kind === 'overland_gate' && (
+            <div className="space-y-2.5">
+              <p className="text-xs text-[#5C5346]">
+                Travel overland to another settlement. Journeys advance time,
+                drain Stamina &amp; Satiety, normalize markets, and risk road
+                ambushes.
+              </p>
+              {travelNotice && (
+                <div className="border border-[#8B2635] bg-[#8B2635]/10 p-2.5 text-xs text-[#8B2635]">
+                  {travelNotice}
+                </div>
+              )}
+              {Object.values(SETTLEMENTS)
+                .filter((s) => s.id !== currentCityId)
+                .map((dest) => (
+                  <button
+                    key={dest.id}
+                    type="button"
+                    disabled={stamina < dest.staminaCost}
+                    onClick={async () => {
+                      const res = travelToSettlement(slot, dest.id);
+                      if (res.blockedReason) {
+                        setTravelNotice(res.blockedReason);
+                        return;
+                      }
+                      await onUpdateSlot(() => res.slot);
+                      onClose();
+                    }}
+                    className="w-full border border-[#C8BFA8] bg-[#EAE2D3] px-3.5 py-2.5 text-left text-xs hover:border-[#8B2635] disabled:opacity-45"
+                  >
+                    <div className="flex justify-between font-display font-bold text-[#1E1B18]">
+                      <span>{dest.name}</span>
+                      <span className="font-mono text-[11px] text-[#5C5346]">
+                        {dest.travelHours}h &middot; -{dest.staminaCost} STA
+                      </span>
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-[#5C5346]">
+                      {dest.subtitle}
+                    </div>
+                  </button>
+                ))}
+            </div>
+          )}
+
+          {entity.kind === 'blood_altar' && (
+            <div className="space-y-3">
+              <p className="text-xs text-[#5C5346]">
+                The Ancient Bloodline Altar hums with dormant ichor. Meet the
+                Level, Stat, Skill, and Catalyst requirements to undergo
+                Metamorphosis.
+              </p>
+              <div className="max-h-[340px] space-y-2 overflow-y-auto pr-1">
+                {RACE_EVOLUTIONS.map((rule) => {
+                  const check = checkEvolutionRequirements(slot, rule);
+                  return (
+                    <div
+                      key={rule.raceId}
+                      className="border border-[#C8BFA8] bg-[#EAE2D3]/70 p-3 text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-display text-sm font-bold text-[#1E1B18]">
+                          {rule.name}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={!check.eligible}
+                          onClick={async () => {
+                            await onUpdateSlot((s) =>
+                              performMetamorphosis(s, rule)
+                            );
+                            await onDiscoverRace(rule.raceId);
+                            onClose();
+                          }}
+                          className="border border-[#8B2635] bg-[#8B2635] px-2.5 py-1 font-display text-[11px] font-semibold text-[#F4EFE6] hover:bg-[#721E2A] disabled:opacity-40"
+                        >
+                          Transform
+                        </button>
+                      </div>
+                      <p className="mt-1 text-[11px] text-[#5C5346]">
+                        {rule.summary}
+                      </p>
+                      {!check.eligible && (
+                        <p className="mt-1 font-mono text-[10px] text-[#8B2635]">
+                          Missing: {check.reasons.join(' · ')}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {(entity.kind === 'anvil' || entity.kind === 'alchemy_table') && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between border-b border-[#C8BFA8] pb-2 text-xs">
+                <span className="text-[#5C5346]">
+                  Skill Level:{' '}
+                  <strong className="font-mono text-[#1E1B18]">
+                    Lv.
+                    {entity.kind === 'anvil'
+                      ? character.skills.blacksmithing?.level ?? 0
+                      : character.skills.alchemy?.level ?? 0}
+                  </strong>
+                </span>
+                <span className="font-mono text-[#5C5346]">
+                  DEX {character.stats.dex} (Quality Tier)
+                </span>
+              </div>
+
+              <div className="space-y-2">
+                {stationRecipes.map((rec) => {
+                  const tpl = ITEM_TEMPLATES[rec.outputTemplateId];
+                  const skillLvl =
+                    character.skills[rec.requiredSkillId]?.level ?? 0;
+                  const hasSkill = skillLvl >= rec.minSkillLevel;
+                  const hasMats = rec.ingredients.every(
+                    (ing) => countTemplate(ing.templateId) >= ing.quantity
+                  );
+                  const canCraft =
+                    hasSkill && hasMats && stamina >= rec.staminaCost;
+
+                  return (
+                    <button
+                      key={rec.id}
+                      type="button"
+                      disabled={!canCraft}
+                      onClick={() => onUpdateSlot((s) => craftRecipe(s, rec))}
+                      className="w-full border border-[#C8BFA8] bg-[#EAE2D3] px-3 py-2 text-left text-xs hover:border-[#A67C37] disabled:opacity-45"
+                    >
+                      <div className="flex justify-between font-semibold text-[#1E1B18]">
+                        <span>{tpl?.name ?? rec.outputTemplateId}</span>
+                        <span className="font-mono text-[11px] text-[#5C5346]">
+                          Req Lv.{rec.minSkillLevel} &middot; -{rec.staminaCost}{' '}
+                          STA
+                        </span>
+                      </div>
+                      <div className="mt-0.5 font-mono text-[10px] text-[#5C5346]">
+                        {rec.ingredients
+                          .map(
+                            (ing) =>
+                              `${ITEM_TEMPLATES[ing.templateId]?.name ?? ing.templateId} (${countTemplate(ing.templateId)}/${ing.quantity})`
+                          )
+                          .join(' + ')}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {entity.kind === 'anvil' && repairableItems.length > 0 && (
+                <div className="border-t border-[#C8BFA8] pt-2.5">
+                  <h4 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#5C5346]">
+                    Repair Damaged Gear
+                  </h4>
+                  <div className="space-y-1.5">
+                    {repairableItems.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        disabled={stamina < 8}
+                        onClick={() =>
+                          onUpdateSlot((s) => repairGearItem(s, item.id))
+                        }
+                        className="flex w-full items-center justify-between border border-[#C8BFA8] bg-[#EAE2D3] px-3 py-1.5 text-xs hover:border-[#3A5A40]"
+                      >
+                        <span>{item.name}</span>
+                        <span className="font-mono text-[11px]">
+                          {item.durability}/{item.maxDurability} → Repair
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {entity.kind === 'market' && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between border-b border-[#C8BFA8] pb-2 text-xs">
+                <span className="text-[#5C5346]">
+                  Discount:{' '}
+                  <strong className="font-mono text-[#3A5A40]">
+                    {shopDiscountPct}%
+                  </strong>{' '}
+                  &middot; Supply-Demand Active
+                </span>
+                <span className="font-mono font-bold text-[#1E1B18]">
+                  Purse: {inventory.gold}g
+                </span>
+              </div>
+
+              <div>
+                <h4 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#5C5346]">
+                  Local Market Stock ({SETTLEMENTS[currentCityId]?.name ?? currentCityId})
+                </h4>
+                <div className="max-h-[200px] space-y-1.5 overflow-y-auto pr-1">
+                  {Object.values(cityMarket.listings).map((listing) => {
+                    const tpl = ITEM_TEMPLATES[listing.itemId];
+                    if (!tpl) return null;
+                    const price = discounted(listing.currentPrice);
+                    const tooHeavy =
+                      currentWeight + tpl.weight > inventory.maxWeight;
+                    return (
+                      <button
+                        key={listing.itemId}
+                        type="button"
+                        disabled={
+                          listing.stock <= 0 ||
+                          inventory.gold < price ||
+                          tooHeavy
+                        }
+                        onClick={() =>
+                          onUpdateSlot((s) =>
+                            buyFromCityMarket(
+                              s,
+                              currentCityId,
+                              listing.itemId,
+                              shopDiscountPct
+                            )
+                          )
+                        }
+                        className="w-full border border-[#C8BFA8] bg-[#EAE2D3] px-3 py-2 text-left text-xs hover:border-[#A67C37] disabled:opacity-45"
+                      >
+                        <div className="flex justify-between font-semibold">
+                          <span>
+                            {listing.name}{' '}
+                            <span className="font-mono text-[10px] text-[#5C5346]">
+                              (Stock: {listing.stock})
+                            </span>
+                          </span>
+                          <span className="font-mono">{price}g</span>
+                        </div>
+                        <div className="text-[11px] text-[#5C5346]">
+                          {tpl.description}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="border-t border-[#C8BFA8] pt-3">
+                <h4 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#5C5346]">
+                  Sell Goods (Lowers Local Price)
+                </h4>
+                {sellableItems.length === 0 ? (
+                  <p className="text-xs italic text-[#5C5346]">
+                    No trade goods or monster loot to sell.
+                  </p>
+                ) : (
+                  <div className="max-h-[150px] space-y-1.5 overflow-y-auto pr-1">
+                    {sellableItems.map((item) => (
+                      <div
+                        key={item.id}
+                        className="flex items-center justify-between border border-[#C8BFA8] bg-[#EAE2D3]/60 px-3 py-1.5 text-xs"
+                      >
+                        <div>
+                          <span className="font-semibold">{item.name}</span>{' '}
+                          <span className="font-mono text-[#5C5346]">
+                            x{item.quantity}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateSlot((s) =>
+                              sellToCityMarket(s, currentCityId, item.id)
+                            )
+                          }
+                          className="border border-[#3A5A40] bg-[#3A5A40] px-2.5 py-1 font-mono text-[11px] text-[#F4EFE6] hover:bg-[#2F4A34]"
+                        >
+                          Sell 1
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           {entity.kind === 'npc' && (
             <>
               <p className="border-l-2 border-[#A67C37] bg-[#EAE2D3]/55 py-2 pr-3 pl-3 italic text-[#1E1B18]">
-                &ldquo;The southern culvert leads to the Sewers (Lv. 1–5), and
-                the eastern road enters the Whispering Woods (Lv. 5–15). Watch
-                for red ground-slams—jump with [SPACE] to clear them.&rdquo;
+                &ldquo;Caravans depart from the north gate to Ironhold,
+                Sylvanreach, and Shadowport. Buy low where goods are plentiful,
+                and sell high where they&apos;re scarce.&rdquo;
               </p>
               <button
                 type="button"
@@ -169,10 +482,6 @@ export function InteractionModal({
                   Purse: {inventory.gold}g
                 </span>
               </div>
-              <p className="text-xs text-[#5C5346]">
-                Buy Skill Books and read them from your Pack ([I]) to learn
-                new abilities. Higher INT reduces study time.
-              </p>
               <div className="max-h-[300px] space-y-1.5 overflow-y-auto pr-1">
                 {BOOK_STOCK.map(({ key, basePrice }) => {
                   const tpl = ITEM_TEMPLATES[key];
@@ -228,10 +537,9 @@ export function InteractionModal({
               ) : captainQuest.stage === 0 ? (
                 <>
                   <p className="text-xs text-[#5C5346]">
-                    &ldquo;Want real combat training without paying a scholar?
-                    Head south to the Ashford Sewers &amp; Brush, slay 3
-                    monsters (or bring me 2 Matted Rat Pelts), and I&apos;ll
-                    teach you [Swordsmanship] or [Heavy Smash].&rdquo;
+                    &ldquo;Slay 3 monsters in the Sewers (or bring 2 Matted Rat
+                    Pelts), and I&apos;ll teach you [Swordsmanship] or [Heavy
+                    Smash].&rdquo;
                   </p>
                   <button
                     type="button"
@@ -312,9 +620,9 @@ export function InteractionModal({
               ) : smithQuest.stage === 0 ? (
                 <>
                   <p className="text-xs text-[#5C5346]">
-                    &ldquo;The forge is cold, traveler. Bring me 3 Bog-Iron Ore
-                    and 2 Timber from the outskirts, and I&apos;ll teach you
-                    [Blacksmithing] and gift you a Rusty Shortsword.&rdquo;
+                    &ldquo;Bring me 3 Bog-Iron Ore and 2 Timber, and I&apos;ll
+                    teach you [Blacksmithing] and gift you a Rusty
+                    Shortsword.&rdquo;
                   </p>
                   <button
                     type="button"
@@ -396,10 +704,7 @@ export function InteractionModal({
           {entity.kind === 'job_sweep' && (
             <>
               <p className="text-[#5C5346]">
-                Clear the drifted ash and grit from the gatehouse cobbles.{' '}
-                {equippedTool === 'broom'
-                  ? 'Your Stiff Ash-Broom boosts pay by +4g!'
-                  : 'Equipping a Broom from the merchant boosts pay.'}
+                Clear drifted ash from the cobbles.
               </p>
               <button
                 type="button"
@@ -422,7 +727,7 @@ export function InteractionModal({
                       xp: 12,
                     },
                     category: 'labor',
-                    chronicleText: `Swept the Ashford streets for 2 hours, earning ${pay}g.`,
+                    chronicleText: `Swept streets for 2 hours, earning ${pay}g.`,
                   });
                 }}
                 className="w-full border border-[#3A5A40] bg-[#3A5A40] px-4 py-2.5 text-left text-xs text-[#F4EFE6] hover:bg-[#2F4A34] disabled:opacity-45"
@@ -432,7 +737,7 @@ export function InteractionModal({
                   +14 XP)
                 </div>
                 <div className="mt-0.5 font-mono text-[11px] text-[#EAE2D3]">
-                  2h &middot; -15 STA &middot; -8% Satiety &middot; Trains AGI/DEX
+                  2h &middot; -15 STA &middot; -8% Satiety
                 </div>
               </button>
             </>
@@ -441,7 +746,7 @@ export function InteractionModal({
           {entity.kind === 'job_haul' && (
             <>
               <p className="text-[#5C5346]">
-                Heavy ironbound crates need stacking inside the east warehouse.
+                Stack heavy ironbound crates inside the warehouse.
               </p>
               <button
                 type="button"
@@ -471,7 +776,7 @@ export function InteractionModal({
                   Haul Crates (15-22g, +22 XP)
                 </div>
                 <div className="mt-0.5 font-mono text-[11px] text-[#EAE2D3]">
-                  3h &middot; -25 STA &middot; -12% Satiety &middot; Trains STR/VIT
+                  3h &middot; -25 STA &middot; -12% Satiety
                 </div>
               </button>
             </>
@@ -480,7 +785,7 @@ export function InteractionModal({
           {entity.kind === 'job_charcoal' && (
             <>
               <p className="text-[#5C5346]">
-                Stack bagged charcoal beside the smoking kilns for the tenders.
+                Stack bagged charcoal beside the kilns.
               </p>
               <button
                 type="button"
@@ -514,7 +819,6 @@ export function InteractionModal({
           {entity.kind === 'tavern' && (
             <div className="space-y-2.5">
               <p className="text-[#5C5346]">
-                The Cindered Tankard smells of woodsmoke and boiled turnips.
                 Purse:{' '}
                 <strong className="font-mono text-[#1E1B18]">
                   {inventory.gold}g
@@ -540,12 +844,15 @@ export function InteractionModal({
                   runAndClose({
                     hoursCost: 8,
                     staminaDelta: character.vitals.maxStamina,
-                    hpDelta: character.vitals.maxHp,
+                    hpDelta:
+                      character.race === 'golem' ? 0 : character.vitals.maxHp,
                     hungerDelta: -15,
                     goldDelta: -10,
                     category: 'travel',
                     chronicleText:
-                      'Rented a warm tavern bed for 10g and slept for 8 hours.',
+                      character.race === 'golem'
+                        ? 'Stood motionless in a rented alcove for 8 hours (Golems must use Monster Cores to mend HP).'
+                        : 'Rented a warm tavern bed for 10g and slept for 8 hours.',
                   })
                 }
                 className="w-full border border-[#3A5A40] bg-[#3A5A40] px-4 py-2 text-left text-xs text-[#F4EFE6] hover:bg-[#2F4A34] disabled:opacity-45"
@@ -555,261 +862,82 @@ export function InteractionModal({
                   <span className="font-mono">10g</span>
                 </div>
                 <div className="mt-0.5 font-mono text-[11px] text-[#EAE2D3]">
-                  8h &middot; Full HP &amp; Stamina &middot; -15% Satiety
+                  8h &middot; Full Stamina{character.race === 'golem' ? '' : ' & HP'}
                 </div>
               </button>
-
-              <div className="border-t border-[#C8BFA8] pt-2">
-                <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#5C5346]">
-                  Tavern Kitchen (Pack: {currentWeight.toFixed(1)}/
-                  {inventory.maxWeight.toFixed(1)} st)
-                </div>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  <button
-                    type="button"
-                    disabled={
-                      inventory.gold < discounted(4) ||
-                      currentWeight + ITEM_TEMPLATES.stale_bread.weight >
-                        inventory.maxWeight
-                    }
-                    onClick={() =>
-                      onApplyOutcome({
-                        goldDelta: -discounted(4),
-                        category: 'market',
-                        chronicleText: `Bought Stale Bread for ${discounted(4)}g.`,
-                        addItem: {
-                          ...ITEM_TEMPLATES.stale_bread,
-                          quantity: 1,
-                        },
-                      })
-                    }
-                    className="border border-[#C8BFA8] bg-[#EAE2D3] px-3 py-2 text-left text-xs hover:border-[#A67C37] disabled:opacity-45"
-                  >
-                    <div className="flex justify-between font-semibold">
-                      <span>Stale Bread</span>
-                      <span className="font-mono">{discounted(4)}g</span>
-                    </div>
-                    <div className="font-mono text-[10px] text-[#5C5346]">
-                      +35% Satiety
-                    </div>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={
-                      inventory.gold < discounted(12) ||
-                      currentWeight + ITEM_TEMPLATES.tavern_stew.weight >
-                        inventory.maxWeight
-                    }
-                    onClick={() =>
-                      onApplyOutcome({
-                        goldDelta: -discounted(12),
-                        category: 'market',
-                        chronicleText: `Bought Tavern Stew for ${discounted(12)}g.`,
-                        addItem: {
-                          ...ITEM_TEMPLATES.tavern_stew,
-                          quantity: 1,
-                        },
-                      })
-                    }
-                    className="border border-[#C8BFA8] bg-[#EAE2D3] px-3 py-2 text-left text-xs hover:border-[#A67C37] disabled:opacity-45"
-                  >
-                    <div className="flex justify-between font-semibold">
-                      <span>Tavern Stew</span>
-                      <span className="font-mono">{discounted(12)}g</span>
-                    </div>
-                    <div className="font-mono text-[10px] text-[#5C5346]">
-                      +75% Satiety, +15 HP
-                    </div>
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {entity.kind === 'market' && (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between border-b border-[#C8BFA8] pb-2 text-xs">
-                <span className="text-[#5C5346]">
-                  Discount:{' '}
-                  <strong className="font-mono text-[#3A5A40]">
-                    {shopDiscountPct}%
-                  </strong>
-                </span>
-                <span className="font-mono font-bold text-[#1E1B18]">
-                  Purse: {inventory.gold}g
-                </span>
-              </div>
-
-              <div>
-                <h4 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#5C5346]">
-                  Buy Tools &amp; Gear
-                </h4>
-                <div className="space-y-1.5">
-                  {merchantStock.map(({ key, basePrice }) => {
-                    const tpl = ITEM_TEMPLATES[key];
-                    const price = discounted(basePrice);
-                    const tooHeavy =
-                      currentWeight + tpl.weight > inventory.maxWeight;
-                    return (
-                      <button
-                        key={key}
-                        type="button"
-                        disabled={inventory.gold < price || tooHeavy}
-                        onClick={() =>
-                          onApplyOutcome({
-                            goldDelta: -price,
-                            category: 'market',
-                            chronicleText: `Bought ${tpl.name} from the General Merchant for ${price}g.`,
-                            addItem: { ...tpl, quantity: 1 },
-                          })
-                        }
-                        className="w-full border border-[#C8BFA8] bg-[#EAE2D3] px-3 py-2 text-left text-xs hover:border-[#A67C37] disabled:opacity-45"
-                      >
-                        <div className="flex justify-between font-semibold">
-                          <span>{tpl.name}</span>
-                          <span className="font-mono">{price}g</span>
-                        </div>
-                        <div className="text-[11px] text-[#5C5346]">
-                          {tpl.description}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="border-t border-[#C8BFA8] pt-3">
-                <h4 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#5C5346]">
-                  Sell Gathered Goods &amp; Monster Loot
-                </h4>
-                {sellableItems.length === 0 ? (
-                  <p className="text-xs italic text-[#5C5346]">
-                    No ore, timber, herbs, or monster drops to sell.
-                  </p>
-                ) : (
-                  <div className="space-y-1.5">
-                    {sellableItems.map((item) => (
-                      <div
-                        key={item.id}
-                        className="flex items-center justify-between border border-[#C8BFA8] bg-[#EAE2D3]/60 px-3 py-1.5 text-xs"
-                      >
-                        <div>
-                          <span className="font-semibold">{item.name}</span>{' '}
-                          <span className="font-mono text-[#5C5346]">
-                            x{item.quantity}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => onSellItem(item.id, 1)}
-                            className="border border-[#3A5A40] bg-[#3A5A40] px-2 py-1 font-mono text-[11px] text-[#F4EFE6] hover:bg-[#2F4A34]"
-                          >
-                            Sell 1 (+{item.sellPrice}g)
-                          </button>
-                          {item.quantity > 1 && (
-                            <button
-                              type="button"
-                              onClick={() => onSellItem(item.id, item.quantity)}
-                              className="border border-[#A67C37] bg-[#F4EFE6] px-2 py-1 font-mono text-[11px] text-[#1E1B18] hover:bg-[#EAE2D3]"
-                            >
-                              All
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
             </div>
           )}
 
           {(entity.kind === 'tree' ||
             entity.kind === 'ore' ||
             entity.kind === 'herb') && (
-            <>
-              <p className="text-[#5C5346]">
-                {entity.kind === 'tree'
-                  ? 'Dry, ash-seasoned timber.'
-                  : entity.kind === 'ore'
-                    ? 'Dark bog-iron nodules in fractured shale.'
-                    : 'Bitter marsh-mint and yarrow growing along the ditches.'}
-              </p>
-              <button
-                type="button"
-                disabled={stamina < 8}
-                onClick={() => {
-                  const tpl =
-                    entity.kind === 'tree'
-                      ? ITEM_TEMPLATES.timber
-                      : entity.kind === 'ore'
-                        ? ITEM_TEMPLATES.bog_iron_ore
-                        : ITEM_TEMPLATES.wild_herbs;
-                  const bonus =
-                    (entity.kind === 'tree' && equippedTool === 'hatchet') ||
-                    (entity.kind === 'ore' && equippedTool === 'pickaxe')
-                      ? 2
-                      : 1;
-                  void runAndClose({
-                    hoursCost: 1,
-                    staminaDelta: -8,
-                    hungerDelta: -4,
-                    xpDelta: entity.kind === 'ore' ? 10 : 7,
-                    laborKind: entity.kind === 'ore' ? 'mine' : 'forage',
-                    category: 'labor',
-                    chronicleText: `Gathered ${bonus}x ${tpl.name} from ${entity.name}.`,
-                    addItem: { ...tpl, quantity: bonus },
-                  });
-                }}
-                className="w-full border border-[#3A5A40] bg-[#3A5A40] px-4 py-2.5 text-left text-xs text-[#F4EFE6] hover:bg-[#2F4A34] disabled:opacity-45"
-              >
-                <div className="font-display font-semibold uppercase tracking-wider">
-                  Gather{' '}
-                  {entity.kind === 'tree'
-                    ? 'Timber'
+            <button
+              type="button"
+              disabled={stamina < 8}
+              onClick={() => {
+                const tpl =
+                  entity.kind === 'tree'
+                    ? ITEM_TEMPLATES.timber
                     : entity.kind === 'ore'
-                      ? 'Bog-Iron Ore'
-                      : 'Wild Herbs'}
-                </div>
-                <div className="mt-0.5 font-mono text-[11px] text-[#EAE2D3]">
-                  1h &middot; -8 STA &middot; -4% Satiety (or strike with Click/J)
-                </div>
-              </button>
-            </>
+                      ? ITEM_TEMPLATES.bog_iron_ore
+                      : ITEM_TEMPLATES.wild_herbs;
+                const bonus =
+                  (entity.kind === 'tree' && equippedTool === 'hatchet') ||
+                  (entity.kind === 'ore' && equippedTool === 'pickaxe')
+                    ? 2
+                    : 1;
+                void runAndClose({
+                  hoursCost: 1,
+                  staminaDelta: -8,
+                  hungerDelta: -4,
+                  xpDelta: entity.kind === 'ore' ? 10 : 7,
+                  laborKind: entity.kind === 'ore' ? 'mine' : 'forage',
+                  category: 'labor',
+                  chronicleText: `Gathered ${bonus}x ${tpl.name} from ${entity.name}.`,
+                  addItem: { ...tpl, quantity: bonus },
+                });
+              }}
+              className="w-full border border-[#3A5A40] bg-[#3A5A40] px-4 py-2.5 text-left text-xs text-[#F4EFE6] hover:bg-[#2F4A34] disabled:opacity-45"
+            >
+              <div className="font-display font-semibold uppercase tracking-wider">
+                Gather{' '}
+                {entity.kind === 'tree'
+                  ? 'Timber'
+                  : entity.kind === 'ore'
+                    ? 'Bog-Iron Ore'
+                    : 'Wild Herbs'}
+              </div>
+              <div className="mt-0.5 font-mono text-[11px] text-[#EAE2D3]">
+                1h &middot; -8 STA &middot; -4% Satiety (or strike with Click/J)
+              </div>
+            </button>
           )}
 
           {entity.kind === 'wilds' && (
-            <>
-              <p className="text-[#5C5346]">
-                South leads into the Ashford Sewers &amp; Brush (Lv. 1–5). East
-                leads into the Whispering Woods (Lv. 5–15).
-              </p>
-              <button
-                type="button"
-                disabled={stamina < 10}
-                onClick={() =>
-                  runAndClose({
-                    hoursCost: 1,
-                    staminaDelta: -10,
-                    hungerDelta: -5,
-                    xpDelta: 10,
-                    laborKind: 'forage',
-                    category: 'travel',
-                    chronicleText:
-                      'Scouted the path leading into the Grey Marches wilds.',
-                  })
-                }
-                className="w-full border border-[#1E1B18] bg-[#1E1B18] px-4 py-2.5 text-left text-xs text-[#F4EFE6] hover:border-[#8B2635] hover:bg-[#8B2635] disabled:opacity-45"
-              >
-                <div className="font-display font-semibold uppercase tracking-wider">
-                  Scout the Wilds Edge (+10 XP)
-                </div>
-                <div className="mt-0.5 font-mono text-[11px] text-[#EAE2D3]">
-                  1h &middot; -10 STA &middot; -5% Satiety
-                </div>
-              </button>
-            </>
+            <button
+              type="button"
+              disabled={stamina < 10}
+              onClick={() =>
+                runAndClose({
+                  hoursCost: 1,
+                  staminaDelta: -10,
+                  hungerDelta: -5,
+                  xpDelta: 10,
+                  laborKind: 'forage',
+                  category: 'travel',
+                  chronicleText:
+                    'Scouted the path leading into the Grey Marches wilds.',
+                })
+              }
+              className="w-full border border-[#1E1B18] bg-[#1E1B18] px-4 py-2.5 text-left text-xs text-[#F4EFE6] hover:border-[#8B2635] hover:bg-[#8B2635] disabled:opacity-45"
+            >
+              <div className="font-display font-semibold uppercase tracking-wider">
+                Scout the Wilds Edge (+10 XP)
+              </div>
+              <div className="mt-0.5 font-mono text-[11px] text-[#EAE2D3]">
+                1h &middot; -10 STA &middot; -5% Satiety
+              </div>
+            </button>
           )}
         </div>
       </div>

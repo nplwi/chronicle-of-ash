@@ -1,0 +1,412 @@
+import { ITEM_TEMPLATES } from '../data/items';
+import type {
+  CityMarketState,
+  MarketListing,
+  SaveSlotData,
+} from '../types/saveSlot';
+import {
+  applyWorldOutcome,
+  getInventoryWeight,
+  mergeInventoryItem,
+} from './worldActions';
+
+export interface SettlementMeta {
+  id: string;
+  name: string;
+  subtitle: string;
+  travelHours: number;
+  staminaCost: number;
+  hungerCost: number;
+  lawful: boolean;
+}
+
+export const SETTLEMENTS: Record<string, SettlementMeta> = {
+  ashford_outskirts: {
+    id: 'ashford_outskirts',
+    name: 'Ashford Outskirts',
+    subtitle: 'Balanced human border town',
+    travelHours: 4,
+    staminaCost: 15,
+    hungerCost: 10,
+    lawful: true,
+  },
+  ironhold: {
+    id: 'ironhold',
+    name: 'Ironhold',
+    subtitle: 'Dwarven fortress — cheap ore/weapons, costly wood/food',
+    travelHours: 6,
+    staminaCost: 24,
+    hungerCost: 14,
+    lawful: true,
+  },
+  sylvanreach: {
+    id: 'sylvanreach',
+    name: 'Sylvanreach',
+    subtitle: 'Elven canopy — cheap timber/herbs/bows, costly metal',
+    travelHours: 5,
+    staminaCost: 20,
+    hungerCost: 12,
+    lawful: true,
+  },
+  shadowport: {
+    id: 'shadowport',
+    name: 'Shadowport',
+    subtitle: 'Lawless harbor — welcomes all races, forbidden wares',
+    travelHours: 6,
+    staminaCost: 22,
+    hungerCost: 14,
+    lawful: false,
+  },
+};
+
+function makeListing(
+  itemId: string,
+  basePrice: number,
+  stock: number
+): MarketListing {
+  const tpl = ITEM_TEMPLATES[itemId];
+  return {
+    itemId,
+    name: tpl?.name ?? itemId,
+    basePrice,
+    currentPrice: basePrice,
+    stock,
+  };
+}
+
+export function createDefaultCityMarket(
+  locationId: string,
+  day = 1
+): CityMarketState {
+  if (locationId === 'ironhold') {
+    return {
+      locationId,
+      lastUpdatedDay: day,
+      listings: {
+        bog_iron_ore: makeListing('bog_iron_ore', 5, 18),
+        timber: makeListing('timber', 9, 4),
+        stale_bread: makeListing('stale_bread', 7, 5),
+        rusty_shortsword: makeListing('rusty_shortsword', 20, 4),
+        iron_longsword: makeListing('iron_longsword', 44, 3),
+        heavy_greataxe: makeListing('heavy_greataxe', 65, 2),
+        iron_cuirass: makeListing('iron_cuirass', 62, 2),
+      },
+    };
+  }
+  if (locationId === 'sylvanreach') {
+    return {
+      locationId,
+      lastUpdatedDay: day,
+      listings: {
+        timber: makeListing('timber', 3, 20),
+        wild_herbs: makeListing('wild_herbs', 4, 16),
+        bog_iron_ore: makeListing('bog_iron_ore', 14, 3),
+        elven_bow: makeListing('elven_bow', 48, 3),
+        healing_potion: makeListing('healing_potion', 18, 5),
+        stale_bread: makeListing('stale_bread', 4, 10),
+      },
+    };
+  }
+  if (locationId === 'shadowport') {
+    return {
+      locationId,
+      lastUpdatedDay: day,
+      listings: {
+        monster_core: makeListing('monster_core', 65, 4),
+        blood_vial: makeListing('blood_vial', 55, 2),
+        ogre_mutagen: makeListing('ogre_mutagen', 75, 2),
+        cursed_skull: makeListing('cursed_skull', 68, 2),
+        minotaur_horn: makeListing('minotaur_horn', 80, 2),
+        ancient_core: makeListing('ancient_core', 140, 1),
+        book_necromancy: makeListing('book_necromancy', 45, 2),
+        book_flame: makeListing('book_flame', 34, 2),
+        book_stealth: makeListing('book_stealth', 24, 2),
+      },
+    };
+  }
+
+  // Ashford balanced market
+  return {
+    locationId: 'ashford_outskirts',
+    lastUpdatedDay: day,
+    listings: {
+      stale_bread: makeListing('stale_bread', 4, 10),
+      linen_bandage: makeListing('linen_bandage', 8, 6),
+      bog_iron_ore: makeListing('bog_iron_ore', 9, 8),
+      timber: makeListing('timber', 6, 10),
+      wild_herbs: makeListing('wild_herbs', 7, 8),
+      rusty_shortsword: makeListing('rusty_shortsword', 28, 3),
+      leather_jerkin: makeListing('leather_jerkin', 36, 2),
+    },
+  };
+}
+
+export function ensureCityMarket(
+  cityMarkets: Record<string, CityMarketState>,
+  locationId: string,
+  day: number
+): CityMarketState {
+  const existing = cityMarkets[locationId];
+  const base = createDefaultCityMarket(locationId, day);
+  if (!existing) return base;
+
+  // Merge any missing listings (for older saves)
+  const mergedListings: Record<string, MarketListing> = {
+    ...base.listings,
+    ...existing.listings,
+  };
+  return normalizeSingleMarket(
+    { ...existing, listings: mergedListings },
+    day
+  );
+}
+
+function normalizeSingleMarket(
+  market: CityMarketState,
+  currentDay: number
+): CityMarketState {
+  if (currentDay <= market.lastUpdatedDay) return market;
+  const daysElapsed = Math.min(10, currentDay - market.lastUpdatedDay);
+  const nextListings: Record<string, MarketListing> = {};
+
+  for (const [id, listing] of Object.entries(market.listings)) {
+    let price = listing.currentPrice;
+    for (let d = 0; d < daysElapsed; d++) {
+      price = price + (listing.basePrice - price) * 0.25;
+    }
+    nextListings[id] = {
+      ...listing,
+      currentPrice: Math.max(1, Math.round(price)),
+      stock: Math.max(2, listing.stock + (listing.stock < 5 ? daysElapsed : 0)),
+    };
+  }
+
+  return {
+    ...market,
+    lastUpdatedDay: currentDay,
+    listings: nextListings,
+  };
+}
+
+export function buyFromCityMarket(
+  slot: SaveSlotData,
+  locationId: string,
+  itemId: string,
+  discountPct: number
+): SaveSlotData {
+  const market = ensureCityMarket(
+    slot.worldState.cityMarkets,
+    locationId,
+    slot.worldState.day
+  );
+  const listing = market.listings[itemId];
+  const tpl = ITEM_TEMPLATES[itemId];
+  if (!listing || !tpl || listing.stock <= 0) return slot;
+
+  const price = Math.max(
+    1,
+    Math.round(listing.currentPrice * (1 - discountPct / 100))
+  );
+  const currentWeight = getInventoryWeight(slot.inventory.items);
+  if (
+    slot.inventory.gold < price ||
+    currentWeight + tpl.weight > slot.inventory.maxWeight
+  ) {
+    return slot;
+  }
+
+  const nextPrice = Math.min(
+    Math.round(listing.basePrice * 2.5),
+    Math.max(listing.currentPrice + 1, Math.round(listing.currentPrice * 1.08))
+  );
+
+  const nextMarket: CityMarketState = {
+    ...market,
+    listings: {
+      ...market.listings,
+      [itemId]: {
+        ...listing,
+        stock: listing.stock - 1,
+        currentPrice: nextPrice,
+      },
+    },
+  };
+
+  return {
+    ...slot,
+    updatedAt: new Date().toISOString(),
+    worldState: {
+      ...slot.worldState,
+      cityMarkets: {
+        ...slot.worldState.cityMarkets,
+        [locationId]: nextMarket,
+      },
+    },
+    inventory: {
+      ...slot.inventory,
+      gold: slot.inventory.gold - price,
+      items: mergeInventoryItem(
+        slot.inventory.items,
+        { ...tpl, quantity: 1 },
+        slot.slotId
+      ),
+    },
+    chronicles: [
+      {
+        id: `chronicle-${slot.slotId}-buy-${Date.now()}`,
+        day: slot.worldState.day,
+        hour: slot.worldState.hour,
+        locationId,
+        category: 'market' as const,
+        text: `Bought ${tpl.name} for ${price}g (local demand pushed price to ${nextPrice}g).`,
+      },
+      ...slot.chronicles,
+    ].slice(0, 100),
+  };
+}
+
+export function sellToCityMarket(
+  slot: SaveSlotData,
+  locationId: string,
+  inventoryItemId: string
+): SaveSlotData {
+  const item = slot.inventory.items.find((i) => i.id === inventoryItemId);
+  if (!item) return slot;
+
+  const market = ensureCityMarket(
+    slot.worldState.cityMarkets,
+    locationId,
+    slot.worldState.day
+  );
+  const existingListing = market.listings[item.templateId];
+  const baseSell = item.sellPrice ?? 2;
+  const sellPrice = existingListing
+    ? Math.max(1, Math.round(existingListing.currentPrice * 0.72))
+    : baseSell;
+
+  const nextItems = slot.inventory.items
+    .map((i) =>
+      i.id === inventoryItemId ? { ...i, quantity: i.quantity - 1 } : i
+    )
+    .filter((i) => i.quantity > 0);
+
+  const nextEquipped = { ...slot.inventory.equipped };
+  if (
+    item.equipSlot &&
+    nextEquipped[item.equipSlot] === item.id &&
+    item.quantity - 1 <= 0
+  ) {
+    nextEquipped[item.equipSlot] = null;
+  }
+
+  let nextMarket = market;
+  if (existingListing) {
+    const droppedPrice = Math.max(
+      Math.max(1, Math.round(existingListing.basePrice * 0.45)),
+      Math.round(existingListing.currentPrice * 0.94)
+    );
+    nextMarket = {
+      ...market,
+      listings: {
+        ...market.listings,
+        [item.templateId]: {
+          ...existingListing,
+          stock: existingListing.stock + 1,
+          currentPrice: droppedPrice,
+        },
+      },
+    };
+  }
+
+  return {
+    ...slot,
+    updatedAt: new Date().toISOString(),
+    worldState: {
+      ...slot.worldState,
+      cityMarkets: {
+        ...slot.worldState.cityMarkets,
+        [locationId]: nextMarket,
+      },
+    },
+    inventory: {
+      ...slot.inventory,
+      gold: slot.inventory.gold + sellPrice,
+      items: nextItems,
+      equipped: nextEquipped,
+    },
+    chronicles: [
+      {
+        id: `chronicle-${slot.slotId}-msell-${Date.now()}`,
+        day: slot.worldState.day,
+        hour: slot.worldState.hour,
+        locationId,
+        category: 'market' as const,
+        text: `Sold ${item.name} in ${SETTLEMENTS[locationId]?.name ?? locationId} for ${sellPrice}g.`,
+      },
+      ...slot.chronicles,
+    ].slice(0, 100),
+  };
+}
+
+export function travelToSettlement(
+  slot: SaveSlotData,
+  targetId: string
+): { slot: SaveSlotData; blockedReason?: string; ambushNote?: string } {
+  const dest = SETTLEMENTS[targetId];
+  if (!dest) return { slot };
+
+  // Skeletons are barred from lawful gates unless they have Stealth >= 2
+  const stealthLvl = slot.character.skills.stealth?.level ?? 0;
+  if (
+    slot.character.race === 'skeleton' &&
+    dest.lawful &&
+    stealthLvl < 2
+  ) {
+    return {
+      slot,
+      blockedReason: `Gate sentries at ${dest.name} bar undead Skeletons! Learn [Stealth] Lv. 2 to sneak in, or travel to Shadowport.`,
+    };
+  }
+
+  const ambush = Math.random() < 0.28;
+  const ambushHpLoss = ambush ? Math.min(slot.character.vitals.hp - 1, 12) : 0;
+  const ambushGoldLoss = ambush
+    ? Math.min(slot.inventory.gold, Math.ceil(slot.inventory.gold * 0.1))
+    : 0;
+  const ambushNote = ambush
+    ? `Road Ambush! Fended off highwaymen along the pass (-${ambushHpLoss} HP, -${ambushGoldLoss}g).`
+    : undefined;
+
+  let next = applyWorldOutcome(slot, {
+    hoursCost: dest.travelHours,
+    staminaDelta: -dest.staminaCost,
+    hungerDelta: -dest.hungerCost,
+    hpDelta: -ambushHpLoss,
+    goldDelta: -ambushGoldLoss,
+    xpDelta: ambush ? 25 : 8,
+    category: ambush ? 'combat' : 'travel',
+    chronicleText:
+      ambushNote ??
+      `Traveled overland to ${dest.name} (${dest.travelHours}h journey).`,
+  });
+
+  const normalizedMarket = ensureCityMarket(
+    next.worldState.cityMarkets,
+    targetId,
+    next.worldState.day
+  );
+
+  next = {
+    ...next,
+    worldState: {
+      ...next.worldState,
+      currentLocationId: targetId,
+      cityMarkets: {
+        ...next.worldState.cityMarkets,
+        [targetId]: normalizedMarket,
+      },
+    },
+  };
+
+  return { slot: next, ambushNote };
+}

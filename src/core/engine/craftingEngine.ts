@@ -1,0 +1,283 @@
+import { ITEM_TEMPLATES } from '../data/items';
+import type {
+  InventoryItem,
+  ItemQuality,
+  SaveSlotData,
+} from '../types/saveSlot';
+import {
+  applyWorldOutcome,
+  consumeTemplateItems,
+  getInventoryWeight,
+} from './worldActions';
+
+export type StationKind = 'anvil' | 'alchemy_table';
+
+export interface CraftingRecipe {
+  id: string;
+  station: StationKind;
+  outputTemplateId: string;
+  requiredSkillId: 'blacksmithing' | 'alchemy';
+  minSkillLevel: number;
+  ingredients: { templateId: string; quantity: number }[];
+  hoursCost: number;
+  staminaCost: number;
+}
+
+export const CRAFTING_RECIPES: CraftingRecipe[] = [
+  // Blacksmithing (Anvil)
+  {
+    id: 'craft_rusty_shortsword',
+    station: 'anvil',
+    outputTemplateId: 'rusty_shortsword',
+    requiredSkillId: 'blacksmithing',
+    minSkillLevel: 1,
+    ingredients: [
+      { templateId: 'bog_iron_ore', quantity: 2 },
+      { templateId: 'timber', quantity: 1 },
+    ],
+    hoursCost: 2,
+    staminaCost: 14,
+  },
+  {
+    id: 'craft_iron_longsword',
+    station: 'anvil',
+    outputTemplateId: 'iron_longsword',
+    requiredSkillId: 'blacksmithing',
+    minSkillLevel: 3,
+    ingredients: [
+      { templateId: 'bog_iron_ore', quantity: 4 },
+      { templateId: 'timber', quantity: 2 },
+    ],
+    hoursCost: 3,
+    staminaCost: 20,
+  },
+  {
+    id: 'craft_iron_buckler',
+    station: 'anvil',
+    outputTemplateId: 'iron_buckler',
+    requiredSkillId: 'blacksmithing',
+    minSkillLevel: 2,
+    ingredients: [
+      { templateId: 'bog_iron_ore', quantity: 3 },
+      { templateId: 'timber', quantity: 1 },
+    ],
+    hoursCost: 2,
+    staminaCost: 16,
+  },
+  {
+    id: 'craft_iron_cuirass',
+    station: 'anvil',
+    outputTemplateId: 'iron_cuirass',
+    requiredSkillId: 'blacksmithing',
+    minSkillLevel: 4,
+    ingredients: [
+      { templateId: 'bog_iron_ore', quantity: 6 },
+      { templateId: 'rat_pelt', quantity: 2 },
+    ],
+    hoursCost: 4,
+    staminaCost: 26,
+  },
+  {
+    id: 'craft_heavy_greataxe',
+    station: 'anvil',
+    outputTemplateId: 'heavy_greataxe',
+    requiredSkillId: 'blacksmithing',
+    minSkillLevel: 5,
+    ingredients: [
+      { templateId: 'bog_iron_ore', quantity: 6 },
+      { templateId: 'timber', quantity: 3 },
+      { templateId: 'monster_core', quantity: 1 },
+    ],
+    hoursCost: 4,
+    staminaCost: 28,
+  },
+
+  // Alchemy (Alchemy Table)
+  {
+    id: 'brew_healing_potion',
+    station: 'alchemy_table',
+    outputTemplateId: 'healing_potion',
+    requiredSkillId: 'alchemy',
+    minSkillLevel: 1,
+    ingredients: [
+      { templateId: 'wild_herbs', quantity: 2 },
+      { templateId: 'ash_gel', quantity: 1 },
+    ],
+    hoursCost: 1,
+    staminaCost: 8,
+  },
+  {
+    id: 'brew_stamina_draught',
+    station: 'alchemy_table',
+    outputTemplateId: 'stamina_draught',
+    requiredSkillId: 'alchemy',
+    minSkillLevel: 1,
+    ingredients: [{ templateId: 'wild_herbs', quantity: 2 }],
+    hoursCost: 1,
+    staminaCost: 6,
+  },
+  {
+    id: 'brew_mana_elixir',
+    station: 'alchemy_table',
+    outputTemplateId: 'mana_elixir',
+    requiredSkillId: 'alchemy',
+    minSkillLevel: 2,
+    ingredients: [
+      { templateId: 'wild_herbs', quantity: 2 },
+      { templateId: 'monster_core', quantity: 1 },
+    ],
+    hoursCost: 2,
+    staminaCost: 10,
+  },
+  {
+    id: 'brew_ogre_mutagen',
+    station: 'alchemy_table',
+    outputTemplateId: 'ogre_mutagen',
+    requiredSkillId: 'alchemy',
+    minSkillLevel: 4,
+    ingredients: [
+      { templateId: 'ash_gel', quantity: 3 },
+      { templateId: 'monster_core', quantity: 1 },
+      { templateId: 'wolf_fang', quantity: 2 },
+    ],
+    hoursCost: 3,
+    staminaCost: 16,
+  },
+];
+
+function rollQualityTier(
+  dex: number,
+  skillLvl: number,
+  isDwarf: boolean
+): ItemQuality {
+  const score = dex * 2 + skillLvl * 4 + (isDwarf ? 18 : 0) + Math.random() * 25;
+  if (score >= 78) return 'Masterwork';
+  if (score >= 52) return 'Fine';
+  if (score >= 28) return 'Standard';
+  return 'Crude';
+}
+
+const QUALITY_MULT: Record<ItemQuality, number> = {
+  Crude: 0.85,
+  Standard: 1.0,
+  Fine: 1.2,
+  Masterwork: 1.45,
+};
+
+export function craftRecipe(
+  slot: SaveSlotData,
+  recipe: CraftingRecipe
+): SaveSlotData {
+  const skillLvl = slot.character.skills[recipe.requiredSkillId]?.level ?? 0;
+  if (skillLvl < recipe.minSkillLevel) return slot;
+  if (slot.character.vitals.stamina < recipe.staminaCost) return slot;
+
+  const tpl = ITEM_TEMPLATES[recipe.outputTemplateId];
+  if (!tpl) return slot;
+
+  // Verify ingredients
+  for (const ing of recipe.ingredients) {
+    const owned = slot.inventory.items
+      .filter((i) => i.templateId === ing.templateId)
+      .reduce((s, i) => s + i.quantity, 0);
+    if (owned < ing.quantity) return slot;
+  }
+
+  let current = slot;
+  for (const ing of recipe.ingredients) {
+    const next = consumeTemplateItems(current, ing.templateId, ing.quantity);
+    if (!next) return slot;
+    current = next;
+  }
+
+  // Check weight after consuming ingredients
+  const currentWeight = getInventoryWeight(current.inventory.items);
+  if (currentWeight + tpl.weight > current.inventory.maxWeight) {
+    return slot;
+  }
+
+  const quality = rollQualityTier(
+    current.character.stats.dex,
+    skillLvl,
+    current.character.race === 'dwarf'
+  );
+  const mult = QUALITY_MULT[quality];
+
+  const craftedItem: Omit<InventoryItem, 'id'> = {
+    ...tpl,
+    quantity: 1,
+    quality,
+    name:
+      tpl.equipSlot || tpl.category === 'consumable'
+        ? `${quality} ${tpl.name}`
+        : tpl.name,
+    attackDamage: tpl.attackDamage
+      ? Math.max(1, Math.round(tpl.attackDamage * mult))
+      : undefined,
+    defense: tpl.defense
+      ? Math.max(1, Math.round(tpl.defense * mult))
+      : undefined,
+    restoreHp: tpl.restoreHp
+      ? Math.round(tpl.restoreHp * mult)
+      : undefined,
+    restoreMp: tpl.restoreMp
+      ? Math.round(tpl.restoreMp * mult)
+      : undefined,
+    restoreStamina: tpl.restoreStamina
+      ? Math.round(tpl.restoreStamina * mult)
+      : undefined,
+    sellPrice: tpl.sellPrice
+      ? Math.max(1, Math.round(tpl.sellPrice * mult))
+      : undefined,
+  };
+
+  return applyWorldOutcome(current, {
+    hoursCost: recipe.hoursCost,
+    staminaDelta: -recipe.staminaCost,
+    hungerDelta: -5,
+    xpDelta: 18,
+    skillGrant: {
+      id: recipe.requiredSkillId,
+      name:
+        recipe.requiredSkillId === 'blacksmithing'
+          ? 'Blacksmithing'
+          : 'Alchemy',
+      xp: 18,
+    },
+    category: 'labor',
+    chronicleText: `Crafted ${craftedItem.name} (${quality}) at the ${recipe.station === 'anvil' ? 'Anvil' : 'Alchemy Table'}.`,
+    addItem: craftedItem,
+  });
+}
+
+export function repairGearItem(
+  slot: SaveSlotData,
+  itemId: string
+): SaveSlotData {
+  const item = slot.inventory.items.find((i) => i.id === itemId);
+  if (!item || !item.maxDurability) return slot;
+
+  const repairedItems = slot.inventory.items.map((i) =>
+    i.id === itemId
+      ? { ...i, durability: i.maxDurability }
+      : i
+  );
+
+  return applyWorldOutcome(
+    {
+      ...slot,
+      inventory: {
+        ...slot.inventory,
+        items: repairedItems,
+      },
+    },
+    {
+      hoursCost: 1,
+      staminaDelta: -8,
+      hungerDelta: -2,
+      xpDelta: 6,
+      category: 'labor',
+      chronicleText: `Repaired ${item.name} to full durability at the Anvil.`,
+    }
+  );
+}

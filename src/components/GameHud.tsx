@@ -101,11 +101,11 @@ export function GameHud({ slot }: GameHudProps) {
   const {
     saveAndReturnToSlots,
     applyOutcome,
-    sellItem,
     useItem,
     changeZone,
     recordCombatVictory,
     recordPlayerDefeat,
+    discoverRace,
     updateSlot,
     isLoading,
   } = useSlotManager();
@@ -378,7 +378,7 @@ export function GameHud({ slot }: GameHudProps) {
             icon={<Zap className="h-2.5 w-2.5 text-[#3A5A40]" />}
           />
           <CompactBar
-            label="Satiety"
+            label={character.race === 'vampire' ? 'Blood Thirst' : 'Satiety'}
             value={character.vitals.hunger}
             max={100}
             barColor={starving ? 'bg-[#8B2635]' : 'bg-[#A67C37]'}
@@ -386,6 +386,17 @@ export function GameHud({ slot }: GameHudProps) {
             suffix="%"
           />
         </div>
+
+        {derivedStats.isVampireDaylight && (
+          <div className="mt-1.5 border border-[#8B2635] bg-[#8B2635]/10 px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#8B2635]">
+            Daylight Burn (-15% Stats)
+          </div>
+        )}
+        {derivedStats.isVampireNight && (
+          <div className="mt-1.5 border border-[#3A5A40] bg-[#3A5A40]/15 px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#3A5A40]">
+            Night Surge (+20% DMG)
+          </div>
+        )}
 
         {starving && (
           <div className="mt-2 border border-[#8B2635] bg-[#8B2635]/10 px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#8B2635]">
@@ -545,8 +556,8 @@ export function GameHud({ slot }: GameHudProps) {
         shopDiscountPct={derivedStats.shopDiscountPct}
         onClose={() => setActiveEntity(null)}
         onApplyOutcome={applyOutcome}
-        onSellItem={sellItem}
         onUpdateSlot={updateSlot}
+        onDiscoverRace={(raceId) => discoverRace(raceId, slot.slotId)}
       />
 
       {/* PARCHMENT LEDGER DRAWERS ([C], [I], [L]) */}

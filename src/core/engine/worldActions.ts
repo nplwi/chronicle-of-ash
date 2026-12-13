@@ -127,11 +127,41 @@ export function applyWorldOutcome(
     0,
     slot.character.vitals.maxStamina
   );
+  const rawHungerDelta = input.hungerDelta ?? 0;
+  const hungerMultiplier =
+    rawHungerDelta < 0
+      ? slot.character.race === 'ogre'
+        ? 2.5
+        : slot.character.race === 'minotaur'
+          ? 1.8
+          : 1
+      : 1;
   const hunger = isStarvationImmune(slot.character.race)
     ? 100
-    : clamp(slot.character.vitals.hunger + (input.hungerDelta ?? 0), 0, 100);
+    : clamp(
+        slot.character.vitals.hunger + Math.round(rawHungerDelta * hungerMultiplier),
+        0,
+        100
+      );
 
   const extraChronicles: ChronicleEntry[] = [];
+
+  if (
+    slot.character.race === 'vampire' &&
+    hoursCost > 0 &&
+    clock.hour >= 6 &&
+    clock.hour < 18
+  ) {
+    hp = Math.max(1, hp - 3 * hoursCost);
+    extraChronicles.push({
+      id: `chronicle-${slot.slotId}-vamp-sun-${Date.now()}`,
+      day: clock.day,
+      hour: clock.hour,
+      locationId: slot.worldState.currentLocationId,
+      category: 'milestone',
+      text: `Daylight seared ${slot.character.name}'s vampiric flesh (-${3 * hoursCost} HP).`,
+    });
+  }
 
   if (
     hunger === 0 &&
@@ -448,15 +478,48 @@ export function equipInventoryItem(
   const item = slot.inventory.items.find((i) => i.id === itemId);
   if (!item || !item.equipSlot) return slot;
 
+  // Ogres cannot wear standard human armor
+  if (
+    slot.character.race === 'ogre' &&
+    item.equipSlot === 'body' &&
+    item.category === 'armor'
+  ) {
+    return {
+      ...slot,
+      chronicles: [
+        {
+          id: `chronicle-${slot.slotId}-ogre-armor-${Date.now()}`,
+          day: slot.worldState.day,
+          hour: slot.worldState.hour,
+          locationId: slot.worldState.currentLocationId,
+          category: 'milestone' as const,
+          text: `${item.name} is too small for an Ogre's frame!`,
+        },
+        ...slot.chronicles,
+      ].slice(0, 100),
+    };
+  }
+
+  const nextEquipped = {
+    ...slot.inventory.equipped,
+    [item.equipSlot]: item.id,
+  };
+
+  // Non-Ogres unequip offHand when equipping a 2H weapon
+  if (
+    item.equipSlot === 'mainHand' &&
+    item.isTwoHanded &&
+    slot.character.race !== 'ogre'
+  ) {
+    nextEquipped.offHand = null;
+  }
+
   return {
     ...slot,
     updatedAt: new Date().toISOString(),
     inventory: {
       ...slot.inventory,
-      equipped: {
-        ...slot.inventory.equipped,
-        [item.equipSlot]: item.id,
-      },
+      equipped: nextEquipped,
     },
   };
 }
@@ -543,9 +606,34 @@ export function useInventoryItem(
 
   if (item.category !== 'consumable') return slot;
 
+  // Golems restore HP using Monster Cores / Mana Elixirs instead of mortal food
+  if (
+    slot.character.race === 'golem' &&
+    item.restoreHunger &&
+    !item.restoreHp &&
+    item.templateId !== 'monster_core'
+  ) {
+    return {
+      ...slot,
+      chronicles: [
+        {
+          id: `chronicle-${slot.slotId}-golem-food-${Date.now()}`,
+          day: slot.worldState.day,
+          hour: slot.worldState.hour,
+          locationId: slot.worldState.currentLocationId,
+          category: 'milestone' as const,
+          text: `Golems cannot digest mortal food—use Monster Cores to mend your stone frame.`,
+        },
+        ...slot.chronicles,
+      ].slice(0, 100),
+    };
+  }
+
   const alchemyLvl = slot.character.skills.alchemy?.level ?? 0;
   const stomachLvl = slot.character.skills.iron_stomach?.level ?? 0;
   const hpBonus = Math.round((item.restoreHp ?? 0) * (1 + alchemyLvl * 0.02));
+  const mpBonus = item.restoreMp ?? 0;
+  const staBonus = item.restoreStamina ?? 0;
   const hungerBonus = Math.round(
     (item.restoreHunger ?? 0) * (1 + stomachLvl * 0.005)
   );
@@ -558,6 +646,16 @@ export function useInventoryItem(
     slot.character.vitals.hp + hpBonus,
     0,
     slot.character.vitals.maxHp
+  );
+  const mp = clamp(
+    slot.character.vitals.mp + mpBonus,
+    0,
+    slot.character.vitals.maxMp
+  );
+  const stamina = clamp(
+    slot.character.vitals.stamina + staBonus,
+    0,
+    slot.character.vitals.maxStamina
   );
   const hunger = isStarvationImmune(slot.character.race)
     ? 100
@@ -580,6 +678,8 @@ export function useInventoryItem(
       vitals: {
         ...slot.character.vitals,
         hp,
+        mp,
+        stamina,
         hunger,
       },
     },

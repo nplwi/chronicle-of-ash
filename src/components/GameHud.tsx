@@ -8,8 +8,10 @@ import {
   Flame,
   Heart,
   LogOut,
+  Map as MapIcon,
   MapPin,
   Moon,
+  Music,
   ScrollText,
   Sparkles,
   Sun,
@@ -19,6 +21,7 @@ import {
   VolumeX,
   Zap,
 } from 'lucide-react';
+import { bgmEngine } from '../core/audio/bgmEngine';
 import { sfxEngine } from '../core/audio/sfxEngine';
 import { ITEM_TEMPLATES } from '../core/data/items';
 import { LOCATIONS } from '../core/data/locations';
@@ -31,6 +34,7 @@ import type { WorldEntity } from '../core/world/ashfordMap';
 import type { MonsterArchetype } from '../core/world/monsters';
 import { useSlotManager } from '../store/useSlotManager';
 import { LedgerDrawers, type DrawerTab } from './hud/LedgerDrawers';
+import { RegionMapModal } from './hud/RegionMapModal';
 import { GameWorldCanvas } from './world/GameWorldCanvas';
 import { InteractionModal } from './world/InteractionModal';
 
@@ -116,7 +120,10 @@ export function GameHud({ slot }: GameHudProps) {
   const [activeEntity, setActiveEntity] = useState<WorldEntity | null>(null);
   const [nearbyEntity, setNearbyEntity] = useState<WorldEntity | null>(null);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>(null);
+  const [mapOpen, setMapOpen] = useState(false);
+  const [inCombat, setInCombat] = useState(false);
   const [sfxMuted, setSfxMuted] = useState(() => sfxEngine.isMuted());
+  const [bgmMuted, setBgmMuted] = useState(() => bgmEngine.isMuted());
 
   const { worldState, character, inventory } = slot;
   const location = LOCATIONS[worldState.currentLocationId];
@@ -141,6 +148,19 @@ export function GameHud({ slot }: GameHudProps) {
   ];
 
   useEffect(() => {
+    const isTown = [
+      'ashford_outskirts',
+      'ironhold',
+      'sylvanreach',
+      'shadowport',
+    ].includes(worldState.currentLocationId);
+    if (inCombat) bgmEngine.setTheme('combat');
+    else if (isTown) bgmEngine.setTheme('settlement');
+    else bgmEngine.setTheme('wilderness');
+    return () => bgmEngine.setTheme('off');
+  }, [worldState.currentLocationId, inCombat]);
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (
@@ -155,6 +175,8 @@ export function GameHud({ slot }: GameHudProps) {
         e.preventDefault();
         if (activeEntity) {
           setActiveEntity(null);
+        } else if (mapOpen) {
+          setMapOpen(false);
         } else if (drawerTab) {
           setDrawerTab(null);
         } else {
@@ -167,19 +189,26 @@ export function GameHud({ slot }: GameHudProps) {
 
       if (key === 'c') {
         e.preventDefault();
+        setMapOpen(false);
         setDrawerTab((prev) => (prev === 'character' ? null : 'character'));
       } else if (key === 'i') {
         e.preventDefault();
+        setMapOpen(false);
         setDrawerTab((prev) => (prev === 'inventory' ? null : 'inventory'));
       } else if (key === 'l') {
         e.preventDefault();
+        setMapOpen(false);
         setDrawerTab((prev) => (prev === 'chronicle' ? null : 'chronicle'));
+      } else if (key === 'm') {
+        e.preventDefault();
+        setDrawerTab(null);
+        setMapOpen((prev) => !prev);
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeEntity, drawerTab, saveAndReturnToSlots]);
+  }, [activeEntity, drawerTab, mapOpen, saveAndReturnToSlots]);
 
   const handleStrikeEntity = (entity: WorldEntity) => {
     if (character.vitals.stamina < 4) return;
@@ -229,6 +258,7 @@ export function GameHud({ slot }: GameHudProps) {
       .filter((d) => Math.random() < d.chance)
       .map((d) => d.item);
     await recordCombatVictory({
+      archetypeId: arch.id,
       monsterName: arch.name,
       xp: arch.xpReward,
       gold,
@@ -359,7 +389,10 @@ export function GameHud({ slot }: GameHudProps) {
         isBloodMoonNight={
           worldState.activeEvent?.kind === 'blood_moon' && !daytime
         }
-        isModalOpen={Boolean(activeEntity) || Boolean(drawerTab)}
+        worldHour={worldState.hour}
+        weather={worldState.weather}
+        isModalOpen={Boolean(activeEntity) || Boolean(drawerTab) || mapOpen}
+        onCombatStateChange={setInCombat}
         onInteractEntity={(entity) => setActiveEntity(entity)}
         onStrikeEntity={handleStrikeEntity}
         onNearbyEntityChange={setNearbyEntity}
@@ -536,6 +569,34 @@ export function GameHud({ slot }: GameHudProps) {
 
           <button
             type="button"
+            onClick={() => {
+              setDrawerTab(null);
+              setMapOpen((prev) => !prev);
+            }}
+            className={`inline-flex items-center gap-1.5 border px-2.5 py-1.5 text-xs font-semibold shadow-sm transition-colors ${
+              mapOpen
+                ? 'border-[#8B2635] bg-[#8B2635] text-[#F4EFE6]'
+                : 'border-[#C8BFA8] bg-[#F4EFE6]/93 text-[#1E1B18] hover:bg-[#EAE2D3]'
+            }`}
+          >
+            <MapIcon className="h-3.5 w-3.5" />
+            <span>[M] Map</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setBgmMuted(bgmEngine.toggleMute())}
+            title={bgmMuted ? 'Unmute Music (BGM)' : 'Mute Music (BGM)'}
+            className="inline-flex items-center gap-1 border border-[#C8BFA8] bg-[#F4EFE6]/93 px-2 py-1.5 text-xs font-semibold text-[#1E1B18] shadow-sm transition-colors hover:bg-[#EAE2D3]"
+            aria-label={bgmMuted ? 'Unmute BGM' : 'Mute BGM'}
+          >
+            <Music
+              className={`h-3.5 w-3.5 ${bgmMuted ? 'text-[#8B2635] opacity-50' : 'text-[#A67C37]'}`}
+            />
+          </button>
+
+          <button
+            type="button"
             onClick={() => setSfxMuted(sfxEngine.toggleMute())}
             title={sfxMuted ? 'Unmute Audio SFX' : 'Mute Audio SFX'}
             className="inline-flex items-center gap-1 border border-[#C8BFA8] bg-[#F4EFE6]/93 px-2 py-1.5 text-xs font-semibold text-[#1E1B18] shadow-sm transition-colors hover:bg-[#EAE2D3]"
@@ -638,6 +699,13 @@ export function GameHud({ slot }: GameHudProps) {
         activeTab={drawerTab}
         slot={slot}
         onClose={() => setDrawerTab(null)}
+      />
+
+      {/* PARCHMENT REGION MAP ([M]) */}
+      <RegionMapModal
+        isOpen={mapOpen}
+        currentZoneId={worldState.currentLocationId}
+        onClose={() => setMapOpen(false)}
       />
     </div>
   );

@@ -378,7 +378,7 @@ export const WORLD_ZONES: Record<string, ZoneDefinition> = {
       { archetypeId: 'crag_ogre', tx: 9.5, ty: 3.5 },
       { archetypeId: 'stone_golem', tx: 16.5, ty: 3.5 },
       { archetypeId: 'wyvern', tx: 20.5, ty: 6.5 },
-      { archetypeId: 'crag_ogre', tx: 11.5, ty: 7.5 },
+      { archetypeId: 'minotaur', tx: 11.5, ty: 7.5 },
     ],
   },
 

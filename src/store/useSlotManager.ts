@@ -73,6 +73,7 @@ export interface SlotManagerState {
   upgradeSkill: (skillId: string) => Promise<void>;
   changeZone: (locationId: string, zoneName: string) => Promise<void>;
   recordCombatVictory: (payload: {
+    archetypeId?: string;
     monsterName: string;
     xp: number;
     gold: number;
@@ -478,13 +479,34 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => (
   },
 
   recordCombatVictory: async (payload) => {
-    const { activeSlot } = getState();
+    const { activeSlot, compendium } = getState();
     if (!activeSlot) return;
     const updated = applyCombatVictory(activeSlot, payload);
     await set(slotStorageKey(updated.slotId), updated);
+
+    let nextCompendium = compendium;
+    if (payload.archetypeId) {
+      const prevMap = compendium.discoveredMonsters ?? {};
+      const existing = prevMap[payload.archetypeId];
+      nextCompendium = {
+        ...compendium,
+        discoveredMonsters: {
+          ...prevMap,
+          [payload.archetypeId]: {
+            archetypeId: payload.archetypeId,
+            kills: (existing?.kills ?? 0) + 1,
+            firstDiscoveredAt:
+              existing?.firstDiscoveredAt ?? new Date().toISOString(),
+          },
+        },
+      };
+      await set(COMPENDIUM_KEY, nextCompendium);
+    }
+
     setState((state) => ({
       activeSlot: updated,
       slots: { ...state.slots, [updated.slotId]: updated },
+      compendium: nextCompendium,
     }));
   },
 

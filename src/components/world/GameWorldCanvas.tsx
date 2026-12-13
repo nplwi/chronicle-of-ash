@@ -14,11 +14,11 @@ import {
   MONSTER_ARCHETYPES,
   type MonsterArchetype,
 } from '../../core/world/monsters';
+import { drawMonsterSprite } from '../../core/render/monsterSprites';
 import { WORLD_ZONES, type ZoneDefinition } from '../../core/world/zones';
 import {
   drawCompanion,
   drawEntity,
-  drawMonster,
   drawPlayer,
   drawPortal,
   drawProjectile,
@@ -57,6 +57,8 @@ interface ActiveMonster {
   cooldownTimer: number;
   hitFlash: number;
   respawnTimer: number;
+  facingRight: boolean;
+  isMoving: boolean;
 }
 
 interface CompanionActor {
@@ -92,7 +94,10 @@ interface GameWorldCanvasProps {
   companions: CompanionState[];
   bounties: BountyContract[];
   isBloodMoonNight: boolean;
+  worldHour: number;
+  weather: string;
   isModalOpen: boolean;
+  onCombatStateChange?: (inCombat: boolean) => void;
   onInteractEntity: (entity: WorldEntity) => void;
   onStrikeEntity: (entity: WorldEntity) => void;
   onNearbyEntityChange: (entity: WorldEntity | null) => void;
@@ -135,6 +140,8 @@ function createZoneMonsters(
         cooldownTimer: 0,
         hitFlash: 0,
         respawnTimer: 0,
+        facingRight: true,
+        isMoving: false,
       };
     })
     .filter((m): m is ActiveMonster => Boolean(m));
@@ -169,6 +176,8 @@ function createZoneMonsters(
           cooldownTimer: 0,
           hitFlash: 0,
           respawnTimer: 0,
+          facingRight: true,
+          isMoving: false,
         });
       }
     }
@@ -196,6 +205,8 @@ function createZoneMonsters(
         cooldownTimer: 0,
         hitFlash: 0,
         respawnTimer: 0,
+        facingRight: true,
+        isMoving: false,
       });
     }
   }
@@ -262,7 +273,10 @@ export function GameWorldCanvas({
   companions,
   bounties,
   isBloodMoonNight,
+  worldHour,
+  weather,
   isModalOpen,
+  onCombatStateChange,
   onInteractEntity,
   onStrikeEntity,
   onNearbyEntityChange,
@@ -298,6 +312,9 @@ export function GameWorldCanvas({
     companionActors: [] as CompanionActor[],
     projectiles: [] as ActiveProjectile[],
     slashWaveTimer: 0,
+    shakeTimer: 0,
+    shakeIntensity: 0,
+    inCombat: false,
     feedbacks: [] as FloatingText[],
     keys: new Set<string>(),
     lastNearbyId: null as string | null,
@@ -317,7 +334,10 @@ export function GameWorldCanvas({
     companions,
     bounties,
     isBloodMoonNight,
+    worldHour,
+    weather,
     isModalOpen,
+    onCombatStateChange,
     onInteractEntity,
     onStrikeEntity,
     onNearbyEntityChange,
@@ -341,7 +361,10 @@ export function GameWorldCanvas({
     companions,
     bounties,
     isBloodMoonNight,
+    worldHour,
+    weather,
     isModalOpen,
+    onCombatStateChange,
     onInteractEntity,
     onStrikeEntity,
     onNearbyEntityChange,
@@ -418,6 +441,10 @@ export function GameWorldCanvas({
       color: isCrit ? '#F2A649' : '#F4EFE6',
       life: 0.85,
     });
+    if (isCrit) {
+      st.shakeTimer = 0.14;
+      st.shakeIntensity = 3;
+    }
     if (m.hp <= 0) {
       m.hp = 0;
       m.respawnTimer = 14;
@@ -464,6 +491,17 @@ export function GameWorldCanvas({
         const isCrit = Math.random() * 100 < ds.critChancePct;
         const dmg = Math.round(ds.meleeDamage * (isCrit ? 1.65 : 1));
         damageMonster(m, dmg, isCrit, dirVec.dx * 110, dirVec.dy * 110);
+        if (ds.lifestealPct > 0) {
+          const heal = Math.max(1, Math.round((dmg * ds.lifestealPct) / 100));
+          propsRef.current.onUseActiveSkill('vamp_lifesteal', 0, 0, heal);
+          st.feedbacks.push({
+            x: st.x,
+            y: st.y - 24,
+            text: `+${heal} HP`,
+            color: '#8B2635',
+            life: 0.75,
+          });
+        }
         hitMonster = true;
       }
     }
@@ -760,8 +798,10 @@ export function GameWorldCanvas({
       }
 
       // Monster AI Update
+      let anyAggro = false;
       if (!p.isModalOpen) {
         for (const m of st.monsters) {
+          m.isMoving = false;
           if (m.hitFlash > 0) m.hitFlash = Math.max(0, m.hitFlash - dt);
           if (m.cooldownTimer > 0)
             m.cooldownTimer = Math.max(0, m.cooldownTimer - dt);
@@ -831,6 +871,8 @@ export function GameWorldCanvas({
           }
 
           if (distToPlayer <= effectiveAggro) {
+            anyAggro = true;
+            m.facingRight = st.x >= m.x;
             if (
               distToPlayer <= m.archetype.attackRange &&
               m.cooldownTimer <= 0
@@ -844,6 +886,7 @@ export function GameWorldCanvas({
               const my = m.y + (dy / len) * m.archetype.speed * dt;
               if (canStandAt(zone, mx, m.y, 0)) m.x = mx;
               if (canStandAt(zone, m.x, my, 0)) m.y = my;
+              m.isMoving = true;
             }
           } else {
             // Patrol
@@ -852,8 +895,9 @@ export function GameWorldCanvas({
               m.patrolAngle = Math.random() * Math.PI * 2;
               m.patrolTimer = 1.5 + Math.random() * 2;
             }
-            const px =
-              m.x + Math.cos(m.patrolAngle) * (m.archetype.speed * 0.35) * dt;
+            const cosA = Math.cos(m.patrolAngle);
+            m.facingRight = cosA >= 0;
+            const px = m.x + cosA * (m.archetype.speed * 0.35) * dt;
             const py =
               m.y + Math.sin(m.patrolAngle) * (m.archetype.speed * 0.35) * dt;
             if (
@@ -862,9 +906,14 @@ export function GameWorldCanvas({
             ) {
               m.x = px;
               m.y = py;
+              m.isMoving = true;
             }
           }
         }
+      }
+      if (anyAggro !== st.inCombat) {
+        st.inCombat = anyAggro;
+        p.onCombatStateChange?.(anyAggro);
       }
 
       function applyHitToPlayer(rawDamage: number) {
@@ -889,6 +938,8 @@ export function GameWorldCanvas({
           color: '#8B2635',
           life: 0.8,
         });
+        st.shakeTimer = 0.16;
+        st.shakeIntensity = 3.5;
         p.onPlayerDamaged(mitigated);
       }
 
@@ -1062,8 +1113,18 @@ export function GameWorldCanvas({
         ctx.fillStyle = zone.ambientBg;
         ctx.fillRect(0, 0, p.viewport.w, p.viewport.h);
 
-        const camX = Math.round(st.camX);
-        const camY = Math.round(st.camY);
+        if (st.shakeTimer > 0) st.shakeTimer = Math.max(0, st.shakeTimer - dt);
+        const shakeX =
+          st.shakeTimer > 0
+            ? (Math.random() - 0.5) * 2 * st.shakeIntensity
+            : 0;
+        const shakeY =
+          st.shakeTimer > 0
+            ? (Math.random() - 0.5) * 2 * st.shakeIntensity
+            : 0;
+
+        const camX = Math.round(st.camX + shakeX);
+        const camY = Math.round(st.camY + shakeY);
 
         ctx.save();
         ctx.translate(-camX, -camY);
@@ -1163,29 +1224,28 @@ export function GameWorldCanvas({
             );
           } else if (item.kind === 'monster') {
             const m = item.monster;
-            drawMonster(
-              ctx,
-              {
-                x: m.x,
-                y: m.y,
-                hp: m.hp,
-                maxHp: m.archetype.maxHp,
-                radius: m.archetype.radius,
-                colorPrimary: m.archetype.colorPrimary,
-                colorSecondary: m.archetype.colorSecondary,
-                name: m.archetype.name,
-                level: m.archetype.level,
-                isBoss: m.archetype.isBoss,
-                windupProgress:
-                  m.windupTimer > 0
-                    ? 1 - m.windupTimer / m.archetype.windupSec
-                    : 0,
-                attackKind: m.archetype.attackKind,
-                attackRange: m.archetype.attackRange,
-                hitFlash: m.hitFlash > 0,
-              },
-              now
-            );
+            drawMonsterSprite(ctx, {
+              archetypeId: m.archetype.id,
+              x: m.x,
+              y: m.y,
+              hp: m.hp,
+              maxHp: m.archetype.maxHp,
+              name: m.archetype.name,
+              level: m.archetype.level,
+              radius: m.archetype.radius,
+              isBoss: m.archetype.isBoss,
+              facingRight: m.facingRight,
+              isMoving: m.isMoving,
+              windupProgress:
+                m.windupTimer > 0
+                  ? 1 - m.windupTimer / m.archetype.windupSec
+                  : 0,
+              attackKind: m.archetype.attackKind,
+              attackRange: m.archetype.attackRange,
+              hitFlash: m.hitFlash > 0,
+              timeMs: now,
+              showOverlay: true,
+            });
           } else {
             const attackProgress =
               st.swingTimer > 0 ? 1 - st.swingTimer / swingDur : 0;
@@ -1218,6 +1278,75 @@ export function GameWorldCanvas({
         }
 
         ctx.restore();
+
+        // Weather Particles (screen space)
+        if (p.weather === 'rain') {
+          ctx.save();
+          ctx.strokeStyle = 'rgba(195, 210, 225, 0.45)';
+          ctx.lineWidth = 1;
+          for (let i = 0; i < 42; i++) {
+            const rx = ((i * 73 + now * 0.25) % p.viewport.w);
+            const ry = ((i * 47 + now * 0.55) % p.viewport.h);
+            ctx.beginPath();
+            ctx.moveTo(rx, ry);
+            ctx.lineTo(rx - 4, ry + 10);
+            ctx.stroke();
+          }
+          ctx.restore();
+        } else if (p.weather === 'ashfall') {
+          ctx.save();
+          for (let i = 0; i < 28; i++) {
+            const ax = ((i * 89 + now * 0.04 + Math.sin(now / 600 + i) * 14) % p.viewport.w);
+            const ay = ((i * 61 + now * 0.06) % p.viewport.h);
+            ctx.fillStyle = i % 5 === 0 ? 'rgba(217, 107, 39, 0.55)' : 'rgba(220, 212, 200, 0.45)';
+            ctx.fillRect(Math.round(ax), Math.round(ay), 2, 2);
+          }
+          ctx.restore();
+        } else if (p.weather === 'fog') {
+          ctx.fillStyle = 'rgba(215, 210, 200, 0.16)';
+          ctx.fillRect(0, 0, p.viewport.w, p.viewport.h);
+        }
+
+        // Day/Night & Blood Moon Lighting Pass + Player Lantern Glow
+        const h = p.worldHour;
+        const isDuskOrDawn = (h >= 5 && h < 7) || (h >= 17 && h < 19);
+        const isNight = h >= 19 || h < 5;
+
+        if (p.isBloodMoonNight) {
+          const pxScreen = st.x - camX;
+          const pyScreen = st.y - camY;
+          const grad = ctx.createRadialGradient(
+            pxScreen,
+            pyScreen,
+            24,
+            pxScreen,
+            pyScreen,
+            150
+          );
+          grad.addColorStop(0, 'rgba(255, 195, 140, 0.06)');
+          grad.addColorStop(1, 'rgba(95, 14, 24, 0.42)');
+          ctx.fillStyle = grad;
+          ctx.fillRect(0, 0, p.viewport.w, p.viewport.h);
+        } else if (isNight) {
+          const pxScreen = st.x - camX;
+          const pyScreen = st.y - camY;
+          const grad = ctx.createRadialGradient(
+            pxScreen,
+            pyScreen,
+            20,
+            pxScreen,
+            pyScreen,
+            145
+          );
+          grad.addColorStop(0, 'rgba(242, 180, 95, 0.08)');
+          grad.addColorStop(0.55, 'rgba(18, 22, 42, 0.36)');
+          grad.addColorStop(1, 'rgba(12, 15, 32, 0.58)');
+          ctx.fillStyle = grad;
+          ctx.fillRect(0, 0, p.viewport.w, p.viewport.h);
+        } else if (isDuskOrDawn) {
+          ctx.fillStyle = 'rgba(185, 100, 40, 0.14)';
+          ctx.fillRect(0, 0, p.viewport.w, p.viewport.h);
+        }
       }
 
       rafId = requestAnimationFrame(loop);

@@ -240,6 +240,13 @@ export interface DiscoveredRaceRecord {
   firstSlotId: SlotId | null;
 }
 
+export interface DiscoveredMonsterRecord {
+  archetypeId: string;
+  kills: number;
+  firstDiscoveredAt: string;
+}
+
 export interface CompendiumData {
   discoveredRaces: Partial<Record<RaceId, DiscoveredRaceRecord>>;
+  discoveredMonsters?: Record<string, DiscoveredMonsterRecord>;
 }

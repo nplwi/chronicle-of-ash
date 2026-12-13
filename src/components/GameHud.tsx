@@ -1,0 +1,417 @@
+import { useEffect, useState } from 'react';
+import {
+  Backpack,
+  Cloud,
+  CloudFog,
+  CloudRain,
+  Coins,
+  Flame,
+  Heart,
+  LogOut,
+  MapPin,
+  Moon,
+  ScrollText,
+  Sparkles,
+  Sun,
+  User,
+  Utensils,
+  Zap,
+} from 'lucide-react';
+import { ITEM_TEMPLATES } from '../core/data/items';
+import { LOCATIONS } from '../core/data/locations';
+import { RACE_BY_ID } from '../core/data/races';
+import { isStarvationImmune } from '../core/engine/worldActions';
+import type { SaveSlotData, WeatherType } from '../core/types/saveSlot';
+import type { WorldEntity } from '../core/world/ashfordMap';
+import { useSlotManager } from '../store/useSlotManager';
+import { LedgerDrawers, type DrawerTab } from './hud/LedgerDrawers';
+import { GameWorldCanvas } from './world/GameWorldCanvas';
+import { InteractionModal } from './world/InteractionModal';
+
+function formatHour(hour: number): string {
+  return `${String(hour).padStart(2, '0')}:00`;
+}
+
+function isDaytime(hour: number): boolean {
+  return hour >= 6 && hour < 19;
+}
+
+function WeatherBadge({ weather }: { weather: WeatherType }) {
+  const iconClass = 'h-3 w-3 text-[#5C5346]';
+  let icon = <Cloud className={iconClass} />;
+  if (weather === 'clear') icon = <Sun className="h-3 w-3 text-[#A67C37]" />;
+  if (weather === 'rain') icon = <CloudRain className={iconClass} />;
+  if (weather === 'fog') icon = <CloudFog className={iconClass} />;
+  if (weather === 'ashfall') icon = <Flame className="h-3 w-3 text-[#8B2635]" />;
+
+  return (
+    <span className="inline-flex items-center gap-1 border border-[#C8BFA8] bg-[#EAE2D3] px-1.5 py-0.5 text-[11px] capitalize text-[#5C5346]">
+      {icon}
+      <span>{weather}</span>
+    </span>
+  );
+}
+
+function CompactBar({
+  label,
+  value,
+  max,
+  barColor,
+  icon,
+  suffix = '',
+}: {
+  label: string;
+  value: number;
+  max: number;
+  barColor: string;
+  icon: React.ReactNode;
+  suffix?: string;
+}) {
+  const pct = Math.max(0, Math.min(100, (value / max) * 100));
+  return (
+    <div>
+      <div className="mb-0.5 flex items-center justify-between text-[10px]">
+        <span className="flex items-center gap-1 font-semibold uppercase tracking-wider text-[#5C5346]">
+          {icon}
+          {label}
+        </span>
+        <span className="font-mono text-[#1E1B18]">
+          {value}/{max}
+          {suffix}
+        </span>
+      </div>
+      <div className="h-1.5 w-full border border-[#C8BFA8] bg-[#EAE2D3]">
+        <div
+          className={`h-full transition-all duration-200 ${barColor}`}
+          style={{ width: `${pct}%` }}
+        />
+      </div>
+    </div>
+  );
+}
+
+interface GameHudProps {
+  slot: SaveSlotData;
+}
+
+export function GameHud({ slot }: GameHudProps) {
+  const { saveAndReturnToSlots, applyOutcome, sellItem, isLoading } =
+    useSlotManager();
+  const [activeEntity, setActiveEntity] = useState<WorldEntity | null>(null);
+  const [nearbyEntity, setNearbyEntity] = useState<WorldEntity | null>(null);
+  const [drawerTab, setDrawerTab] = useState<DrawerTab>(null);
+
+  const { worldState, character, inventory } = slot;
+  const location = LOCATIONS[worldState.currentLocationId];
+  const raceName = RACE_BY_ID[character.race]?.name ?? character.race;
+  const daytime = isDaytime(worldState.hour);
+  const hasUnspentPoints =
+    character.statPoints > 0 || character.skillPoints > 0;
+  const starving =
+    character.vitals.hunger === 0 && !isStarvationImmune(character.race);
+
+  const mainHandItem = inventory.equipped.mainHand
+    ? inventory.items.find((i) => i.id === inventory.equipped.mainHand)
+    : undefined;
+  const equippedTool = mainHandItem?.toolKind ?? null;
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')
+      ) {
+        return;
+      }
+
+      const key = e.key.toLowerCase();
+      if (key === 'escape') {
+        e.preventDefault();
+        if (activeEntity) {
+          setActiveEntity(null);
+        } else if (drawerTab) {
+          setDrawerTab(null);
+        } else {
+          void saveAndReturnToSlots();
+        }
+        return;
+      }
+
+      if (activeEntity) return;
+
+      if (key === 'c') {
+        e.preventDefault();
+        setDrawerTab((prev) => (prev === 'character' ? null : 'character'));
+      } else if (key === 'i') {
+        e.preventDefault();
+        setDrawerTab((prev) => (prev === 'inventory' ? null : 'inventory'));
+      } else if (key === 'l') {
+        e.preventDefault();
+        setDrawerTab((prev) => (prev === 'chronicle' ? null : 'chronicle'));
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeEntity, drawerTab, saveAndReturnToSlots]);
+
+  const handleStrikeEntity = (entity: WorldEntity) => {
+    if (character.vitals.stamina < 4) return;
+    if (entity.kind === 'tree') {
+      const qty = equippedTool === 'hatchet' ? 2 : 1;
+      void applyOutcome({
+        staminaDelta: -4,
+        hungerDelta: -2,
+        xpDelta: 6,
+        laborKind: 'forage',
+        category: 'labor',
+        chronicleText: `Chopped ${entity.name} and gathered ${qty}x Timber.`,
+        addItem: { ...ITEM_TEMPLATES.timber, quantity: qty },
+      });
+    } else if (entity.kind === 'ore') {
+      const qty = equippedTool === 'pickaxe' ? 2 : 1;
+      void applyOutcome({
+        staminaDelta: -5,
+        hungerDelta: -2,
+        xpDelta: 8,
+        laborKind: 'mine',
+        category: 'labor',
+        chronicleText: `Mined ${entity.name} and chipped ${qty}x Bog-Iron Ore.`,
+        addItem: { ...ITEM_TEMPLATES.bog_iron_ore, quantity: qty },
+      });
+    } else if (entity.kind === 'herb') {
+      void applyOutcome({
+        staminaDelta: -3,
+        hungerDelta: -1,
+        xpDelta: 5,
+        laborKind: 'forage',
+        category: 'labor',
+        chronicleText: `Gathered 1x Wild Herbs from ${entity.name}.`,
+        addItem: { ...ITEM_TEMPLATES.wild_herbs, quantity: 1 },
+      });
+    }
+  };
+
+  return (
+    <div className="relative h-screen w-screen overflow-hidden select-none bg-[#2A2521] text-[#1E1B18]">
+      {/* 100% FULLSCREEN 2D WORLD CANVAS */}
+      <GameWorldCanvas
+        race={character.race}
+        equippedTool={equippedTool}
+        isModalOpen={Boolean(activeEntity) || Boolean(drawerTab)}
+        onInteractEntity={(entity) => setActiveEntity(entity)}
+        onStrikeEntity={handleStrikeEntity}
+        onNearbyEntityChange={setNearbyEntity}
+      />
+
+      {/* TOP-LEFT FLOATING COMPACT STATUS */}
+      <aside
+        aria-label="Character Vitals"
+        className="pointer-events-auto fixed top-3 left-3 z-20 w-64 border border-[#C8BFA8] bg-[#F4EFE6]/93 p-3 shadow-[0_4px_14px_rgba(30,27,24,0.22)]"
+      >
+        <div className="flex items-start justify-between gap-2 border-b border-[#C8BFA8] pb-2">
+          <div className="min-w-0">
+            <h1 className="truncate font-display text-sm font-bold text-[#1E1B18]">
+              {character.name}
+            </h1>
+            <p className="truncate text-[11px] text-[#5C5346]">
+              {raceName}
+              {character.activeTitle ? ` · ${character.activeTitle}` : ''}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setDrawerTab('character')}
+            title={
+              hasUnspentPoints
+                ? 'Unspent Stat/Skill Points!'
+                : 'Open Character Sheet [C]'
+            }
+            className={`shrink-0 border px-2 py-0.5 font-mono text-[11px] font-bold transition-colors ${
+              hasUnspentPoints
+                ? 'animate-pulse border-[#A67C37] bg-[#8B2635] text-[#F4EFE6] shadow-[0_0_10px_rgba(166,124,55,0.65)]'
+                : 'border-[#C8BFA8] bg-[#EAE2D3] text-[#1E1B18]'
+            }`}
+          >
+            LVL {character.level}
+          </button>
+        </div>
+
+        <div className="mt-2 space-y-1.5">
+          <CompactBar
+            label="HP"
+            value={character.vitals.hp}
+            max={character.vitals.maxHp}
+            barColor="bg-[#8B2635]"
+            icon={<Heart className="h-2.5 w-2.5 text-[#8B2635]" />}
+          />
+          <CompactBar
+            label="MP"
+            value={character.vitals.mp}
+            max={character.vitals.maxMp}
+            barColor="bg-[#4B5D67]"
+            icon={<Sparkles className="h-2.5 w-2.5 text-[#4B5D67]" />}
+          />
+          <CompactBar
+            label="Stamina"
+            value={character.vitals.stamina}
+            max={character.vitals.maxStamina}
+            barColor="bg-[#3A5A40]"
+            icon={<Zap className="h-2.5 w-2.5 text-[#3A5A40]" />}
+          />
+          <CompactBar
+            label="Satiety"
+            value={character.vitals.hunger}
+            max={100}
+            barColor={starving ? 'bg-[#8B2635]' : 'bg-[#A67C37]'}
+            icon={<Utensils className="h-2.5 w-2.5 text-[#A67C37]" />}
+            suffix="%"
+          />
+        </div>
+
+        {starving && (
+          <div className="mt-2 border border-[#8B2635] bg-[#8B2635]/10 px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#8B2635]">
+            Starving! Eat food soon
+          </div>
+        )}
+      </aside>
+
+      {/* TOP-RIGHT WORLD & QUICK MENU BAR */}
+      <header className="pointer-events-auto fixed top-3 right-3 z-20 flex flex-col items-end gap-2">
+        <div className="flex flex-wrap items-center gap-2.5 border border-[#C8BFA8] bg-[#F4EFE6]/93 px-3 py-2 shadow-[0_4px_14px_rgba(30,27,24,0.22)]">
+          <div className="flex items-center gap-1.5 font-mono text-xs font-semibold text-[#1E1B18]">
+            {daytime ? (
+              <Sun className="h-3.5 w-3.5 text-[#A67C37]" />
+            ) : (
+              <Moon className="h-3.5 w-3.5 text-[#5C5346]" />
+            )}
+            <span>
+              Day {worldState.day} | {formatHour(worldState.hour)}
+            </span>
+          </div>
+
+          <WeatherBadge weather={worldState.weather} />
+
+          <div className="hidden items-center gap-1 text-xs font-semibold text-[#1E1B18] sm:flex">
+            <MapPin className="h-3.5 w-3.5 text-[#8B2635]" />
+            <span className="font-display">
+              {location ? location.name : worldState.currentLocationId}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1 border-l border-[#C8BFA8] pl-2.5 font-mono text-xs font-bold text-[#1E1B18]">
+            <Coins className="h-3.5 w-3.5 text-[#A67C37]" />
+            <span>{inventory.gold}g</span>
+          </div>
+        </div>
+
+        {/* Hotkey Icon Buttons */}
+        <nav
+          aria-label="Ledger Quick Menus"
+          className="flex flex-wrap items-center gap-1.5"
+        >
+          <button
+            type="button"
+            onClick={() => setDrawerTab('character')}
+            className={`relative inline-flex items-center gap-1.5 border px-2.5 py-1.5 text-xs font-semibold shadow-sm transition-colors ${
+              drawerTab === 'character'
+                ? 'border-[#8B2635] bg-[#8B2635] text-[#F4EFE6]'
+                : 'border-[#C8BFA8] bg-[#F4EFE6]/93 text-[#1E1B18] hover:bg-[#EAE2D3]'
+            }`}
+          >
+            <User className="h-3.5 w-3.5" />
+            <span>[C] Character</span>
+            {hasUnspentPoints && (
+              <span className="h-2 w-2 rounded-full bg-[#A67C37]" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setDrawerTab('inventory')}
+            className={`inline-flex items-center gap-1.5 border px-2.5 py-1.5 text-xs font-semibold shadow-sm transition-colors ${
+              drawerTab === 'inventory'
+                ? 'border-[#8B2635] bg-[#8B2635] text-[#F4EFE6]'
+                : 'border-[#C8BFA8] bg-[#F4EFE6]/93 text-[#1E1B18] hover:bg-[#EAE2D3]'
+            }`}
+          >
+            <Backpack className="h-3.5 w-3.5" />
+            <span>[I] Pack</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setDrawerTab('chronicle')}
+            className={`inline-flex items-center gap-1.5 border px-2.5 py-1.5 text-xs font-semibold shadow-sm transition-colors ${
+              drawerTab === 'chronicle'
+                ? 'border-[#8B2635] bg-[#8B2635] text-[#F4EFE6]'
+                : 'border-[#C8BFA8] bg-[#F4EFE6]/93 text-[#1E1B18] hover:bg-[#EAE2D3]'
+            }`}
+          >
+            <ScrollText className="h-3.5 w-3.5" />
+            <span>[L] Chronicle</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={saveAndReturnToSlots}
+            disabled={isLoading}
+            className="inline-flex items-center gap-1.5 border border-[#1E1B18] bg-[#F4EFE6]/93 px-2.5 py-1.5 text-xs font-semibold text-[#1E1B18] shadow-sm transition-colors hover:bg-[#1E1B18] hover:text-[#F4EFE6] disabled:opacity-50"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            <span>[ESC] Save &amp; Slots</span>
+          </button>
+        </nav>
+      </header>
+
+      {/* BOTTOM-CENTER CONTROL PILL & CONTEXT PROMPT */}
+      <div className="pointer-events-none fixed right-0 bottom-3 left-0 z-20 flex flex-col items-center gap-2 px-3">
+        {nearbyEntity && (
+          <button
+            type="button"
+            onClick={() => setActiveEntity(nearbyEntity)}
+            className="pointer-events-auto flex items-center gap-2 border border-[#A67C37] bg-[#1E1B18]/92 px-3.5 py-1.5 text-xs text-[#F4EFE6] shadow-md transition-transform hover:scale-[1.02]"
+          >
+            <span className="border border-[#A67C37] bg-[#8B2635] px-1.5 py-0.5 font-mono text-[10px] font-bold">
+              E
+            </span>
+            <span className="font-display font-semibold">
+              {nearbyEntity.name}
+            </span>
+            <span className="hidden text-[#C8BFA8] sm:inline">
+              — {nearbyEntity.subtitle}
+            </span>
+          </button>
+        )}
+
+        <div className="border border-[#C8BFA8] bg-[#F4EFE6]/92 px-4 py-1.5 font-mono text-[11px] text-[#5C5346] shadow-[0_2px_10px_rgba(30,27,24,0.2)]">
+          <strong className="text-[#1E1B18]">WASD</strong>: Move{' '}
+          <span className="text-[#C8BFA8]">|</span>{' '}
+          <strong className="text-[#1E1B18]">SPACE</strong>: Jump{' '}
+          <span className="text-[#C8BFA8]">|</span>{' '}
+          <strong className="text-[#1E1B18]">CLICK/J</strong>: Strike{' '}
+          <span className="text-[#C8BFA8]">|</span>{' '}
+          <strong className="text-[#1E1B18]">E</strong>: Interact
+        </div>
+      </div>
+
+      {/* CONTEXTUAL WORLD INTERACTION MODAL */}
+      <InteractionModal
+        entity={activeEntity}
+        slot={slot}
+        equippedTool={equippedTool}
+        onClose={() => setActiveEntity(null)}
+        onApplyOutcome={applyOutcome}
+        onSellItem={sellItem}
+      />
+
+      {/* PARCHMENT LEDGER DRAWERS ([C], [I], [L]) */}
+      <LedgerDrawers
+        activeTab={drawerTab}
+        slot={slot}
+        onClose={() => setDrawerTab(null)}
+      />
+    </div>
+  );
+}

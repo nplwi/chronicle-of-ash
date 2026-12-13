@@ -1,0 +1,390 @@
+import { del, get, set } from 'idb-keyval';
+import { create } from 'zustand';
+import type { LocationAction } from '../core/data/locations';
+import {
+  allocateStatPoint,
+  applyLocationAction,
+  applyWorldOutcome,
+  dropInventoryItem,
+  equipInventoryItem,
+  sellInventoryItem,
+  setActiveTitle,
+  unequipSlot,
+  useInventoryItem,
+  type WorldOutcomeInput,
+} from '../core/engine/worldActions';
+import { createInitialSaveSlot } from '../core/factories/createSaveSlot';
+import type {
+  CompendiumData,
+  EquipmentSlot,
+  RaceId,
+  SaveSlotData,
+  SlotId,
+  StatKey,
+} from '../core/types/saveSlot';
+
+const SLOT_IDS: SlotId[] = [1, 2, 3];
+const COMPENDIUM_KEY = 'chronicle-of-ash:compendium';
+
+function slotStorageKey(slotId: SlotId): string {
+  return `chronicle-of-ash:slot:${slotId}`;
+}
+
+const DEFAULT_COMPENDIUM: CompendiumData = {
+  discoveredRaces: {
+    human: {
+      raceId: 'human',
+      discoveredAt: new Date().toISOString(),
+      firstSlotId: null,
+    },
+  },
+};
+
+export interface SlotManagerState {
+  initialized: boolean;
+  isLoading: boolean;
+  error: string | null;
+  slots: Record<SlotId, SaveSlotData | null>;
+  activeSlotId: SlotId | null;
+  activeSlot: SaveSlotData | null;
+  compendium: CompendiumData;
+
+  initialize: () => Promise<void>;
+  createSlot: (slotId: SlotId, characterName: string) => Promise<void>;
+  loadSlot: (slotId: SlotId) => Promise<void>;
+  saveActiveSlot: () => Promise<void>;
+  saveAndReturnToSlots: () => Promise<void>;
+  deleteSlot: (slotId: SlotId) => Promise<void>;
+  discoverRace: (raceId: RaceId, slotId: SlotId) => Promise<void>;
+  performAction: (action: LocationAction) => Promise<void>;
+  applyOutcome: (input: WorldOutcomeInput) => Promise<void>;
+  allocateStat: (statKey: StatKey) => Promise<void>;
+  selectTitle: (title: string | null) => Promise<void>;
+  equipItem: (itemId: string) => Promise<void>;
+  unequipItemSlot: (equipSlot: EquipmentSlot) => Promise<void>;
+  useItem: (itemId: string) => Promise<void>;
+  dropItem: (itemId: string) => Promise<void>;
+  sellItem: (itemId: string, quantity?: number) => Promise<void>;
+}
+
+export const useSlotManager = create<SlotManagerState>((setState, getState) => ({
+  initialized: false,
+  isLoading: false,
+  error: null,
+  slots: {
+    1: null,
+    2: null,
+    3: null,
+  },
+  activeSlotId: null,
+  activeSlot: null,
+  compendium: DEFAULT_COMPENDIUM,
+
+  initialize: async () => {
+    if (getState().initialized || getState().isLoading) return;
+    setState({ isLoading: true, error: null });
+
+    try {
+      const [slot1, slot2, slot3, storedCompendium] = await Promise.all([
+        get<SaveSlotData>(slotStorageKey(1)),
+        get<SaveSlotData>(slotStorageKey(2)),
+        get<SaveSlotData>(slotStorageKey(3)),
+        get<CompendiumData>(COMPENDIUM_KEY),
+      ]);
+
+      const compendium = storedCompendium ?? DEFAULT_COMPENDIUM;
+      if (!storedCompendium) {
+        await set(COMPENDIUM_KEY, compendium);
+      }
+
+      setState({
+        initialized: true,
+        isLoading: false,
+        slots: {
+          1: slot1 ?? null,
+          2: slot2 ?? null,
+          3: slot3 ?? null,
+        },
+        compendium,
+      });
+    } catch (err) {
+      setState({
+        initialized: true,
+        isLoading: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Failed to read ledger archives from IndexedDB.',
+      });
+    }
+  },
+
+  createSlot: async (slotId, characterName) => {
+    setState({ isLoading: true, error: null });
+    try {
+      const newSlot = createInitialSaveSlot(slotId, characterName);
+      await set(slotStorageKey(slotId), newSlot);
+
+      const currentCompendium = getState().compendium;
+      const existingHuman = currentCompendium.discoveredRaces.human;
+      const nextCompendium: CompendiumData =
+        existingHuman && existingHuman.firstSlotId !== null
+          ? currentCompendium
+          : {
+              ...currentCompendium,
+              discoveredRaces: {
+                ...currentCompendium.discoveredRaces,
+                human: {
+                  raceId: 'human',
+                  discoveredAt:
+                    existingHuman?.discoveredAt ?? new Date().toISOString(),
+                  firstSlotId: existingHuman?.firstSlotId ?? slotId,
+                },
+              },
+            };
+
+      if (nextCompendium !== currentCompendium) {
+        await set(COMPENDIUM_KEY, nextCompendium);
+      }
+
+      setState((state) => ({
+        isLoading: false,
+        slots: {
+          ...state.slots,
+          [slotId]: newSlot,
+        },
+        activeSlotId: slotId,
+        activeSlot: newSlot,
+        compendium: nextCompendium,
+      }));
+    } catch (err) {
+      setState({
+        isLoading: false,
+        error:
+          err instanceof Error ? err.message : 'Failed to create new world.',
+      });
+    }
+  },
+
+  loadSlot: async (slotId) => {
+    setState({ isLoading: true, error: null });
+    try {
+      const stored =
+        (await get<SaveSlotData>(slotStorageKey(slotId))) ??
+        getState().slots[slotId];
+
+      if (!stored) {
+        setState({
+          isLoading: false,
+          error: `Ledger Slot ${slotId} is empty.`,
+        });
+        return;
+      }
+
+      await getState().discoverRace(stored.character.race, slotId);
+
+      setState((state) => ({
+        isLoading: false,
+        slots: {
+          ...state.slots,
+          [slotId]: stored,
+        },
+        activeSlotId: slotId,
+        activeSlot: stored,
+      }));
+    } catch (err) {
+      setState({
+        isLoading: false,
+        error:
+          err instanceof Error ? err.message : 'Failed to load world ledger.',
+      });
+    }
+  },
+
+  saveActiveSlot: async () => {
+    const { activeSlot } = getState();
+    if (!activeSlot) return;
+
+    const updated: SaveSlotData = {
+      ...activeSlot,
+      updatedAt: new Date().toISOString(),
+    };
+
+    await set(slotStorageKey(updated.slotId), updated);
+    setState((state) => ({
+      activeSlot: updated,
+      slots: {
+        ...state.slots,
+        [updated.slotId]: updated,
+      },
+    }));
+  },
+
+  saveAndReturnToSlots: async () => {
+    setState({ isLoading: true, error: null });
+    try {
+      await getState().saveActiveSlot();
+      setState({
+        isLoading: false,
+        activeSlotId: null,
+        activeSlot: null,
+      });
+    } catch (err) {
+      setState({
+        isLoading: false,
+        error:
+          err instanceof Error ? err.message : 'Failed to save world ledger.',
+      });
+    }
+  },
+
+  deleteSlot: async (slotId) => {
+    setState({ isLoading: true, error: null });
+    try {
+      await del(slotStorageKey(slotId));
+      setState((state) => ({
+        isLoading: false,
+        slots: {
+          ...state.slots,
+          [slotId]: null,
+        },
+        activeSlotId:
+          state.activeSlotId === slotId ? null : state.activeSlotId,
+        activeSlot: state.activeSlotId === slotId ? null : state.activeSlot,
+      }));
+    } catch (err) {
+      setState({
+        isLoading: false,
+        error:
+          err instanceof Error ? err.message : 'Failed to burn world ledger.',
+      });
+    }
+  },
+
+  discoverRace: async (raceId, slotId) => {
+    const current = getState().compendium;
+    if (current.discoveredRaces[raceId]) return;
+
+    const nextCompendium: CompendiumData = {
+      ...current,
+      discoveredRaces: {
+        ...current.discoveredRaces,
+        [raceId]: {
+          raceId,
+          discoveredAt: new Date().toISOString(),
+          firstSlotId: slotId,
+        },
+      },
+    };
+
+    await set(COMPENDIUM_KEY, nextCompendium);
+    setState({ compendium: nextCompendium });
+  },
+
+  performAction: async (action) => {
+    const { activeSlot } = getState();
+    if (!activeSlot) return;
+
+    const updated = applyLocationAction(activeSlot, action);
+    await set(slotStorageKey(updated.slotId), updated);
+
+    setState((state) => ({
+      activeSlot: updated,
+      slots: {
+        ...state.slots,
+        [updated.slotId]: updated,
+      },
+    }));
+  },
+
+  applyOutcome: async (input) => {
+    const { activeSlot } = getState();
+    if (!activeSlot) return;
+
+    const updated = applyWorldOutcome(activeSlot, input);
+    await set(slotStorageKey(updated.slotId), updated);
+    setState((state) => ({
+      activeSlot: updated,
+      slots: { ...state.slots, [updated.slotId]: updated },
+    }));
+  },
+
+  allocateStat: async (statKey) => {
+    const { activeSlot } = getState();
+    if (!activeSlot) return;
+    const updated = allocateStatPoint(activeSlot, statKey);
+    await set(slotStorageKey(updated.slotId), updated);
+    setState((state) => ({
+      activeSlot: updated,
+      slots: { ...state.slots, [updated.slotId]: updated },
+    }));
+  },
+
+  selectTitle: async (title) => {
+    const { activeSlot } = getState();
+    if (!activeSlot) return;
+    const updated = setActiveTitle(activeSlot, title);
+    await set(slotStorageKey(updated.slotId), updated);
+    setState((state) => ({
+      activeSlot: updated,
+      slots: { ...state.slots, [updated.slotId]: updated },
+    }));
+  },
+
+  equipItem: async (itemId) => {
+    const { activeSlot } = getState();
+    if (!activeSlot) return;
+    const updated = equipInventoryItem(activeSlot, itemId);
+    await set(slotStorageKey(updated.slotId), updated);
+    setState((state) => ({
+      activeSlot: updated,
+      slots: { ...state.slots, [updated.slotId]: updated },
+    }));
+  },
+
+  unequipItemSlot: async (equipSlot) => {
+    const { activeSlot } = getState();
+    if (!activeSlot) return;
+    const updated = unequipSlot(activeSlot, equipSlot);
+    await set(slotStorageKey(updated.slotId), updated);
+    setState((state) => ({
+      activeSlot: updated,
+      slots: { ...state.slots, [updated.slotId]: updated },
+    }));
+  },
+
+  useItem: async (itemId) => {
+    const { activeSlot } = getState();
+    if (!activeSlot) return;
+    const updated = useInventoryItem(activeSlot, itemId);
+    await set(slotStorageKey(updated.slotId), updated);
+    setState((state) => ({
+      activeSlot: updated,
+      slots: { ...state.slots, [updated.slotId]: updated },
+    }));
+  },
+
+  dropItem: async (itemId) => {
+    const { activeSlot } = getState();
+    if (!activeSlot) return;
+    const updated = dropInventoryItem(activeSlot, itemId);
+    await set(slotStorageKey(updated.slotId), updated);
+    setState((state) => ({
+      activeSlot: updated,
+      slots: { ...state.slots, [updated.slotId]: updated },
+    }));
+  },
+
+  sellItem: async (itemId, quantity = 1) => {
+    const { activeSlot } = getState();
+    if (!activeSlot) return;
+    const updated = sellInventoryItem(activeSlot, itemId, quantity);
+    await set(slotStorageKey(updated.slotId), updated);
+    setState((state) => ({
+      activeSlot: updated,
+      slots: { ...state.slots, [updated.slotId]: updated },
+    }));
+  },
+}));
+
+export { SLOT_IDS };

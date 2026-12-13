@@ -1,0 +1,163 @@
+export type SlotId = 1 | 2 | 3;
+
+export type RaceId =
+  | 'human'
+  | 'ashborn'
+  | 'ironkin'
+  | 'mirefolk'
+  | 'thornbound'
+  | 'hollowed'
+  | 'skeleton'
+  | 'golem';
+
+export type WeatherType = 'clear' | 'overcast' | 'rain' | 'ashfall' | 'fog';
+
+export type StatKey = 'str' | 'agi' | 'vit' | 'int' | 'dex' | 'cha';
+
+export type CharacterStats = Record<StatKey, number>;
+
+export interface CharacterVitals {
+  hp: number;
+  maxHp: number;
+  mp: number;
+  maxMp: number;
+  stamina: number;
+  maxStamina: number;
+  /** 100 = full, 0 = starving */
+  hunger: number;
+}
+
+export interface CharacterSkill {
+  id: string;
+  name: string;
+  level: number;
+  xp: number;
+}
+
+export interface ReputationState {
+  renown: number;
+  infamy: number;
+  factions: Record<string, number>;
+}
+
+export type LaborKind = 'sweep' | 'haul' | 'mine' | 'forage';
+
+export interface CharacterState {
+  name: string;
+  race: RaceId;
+  level: number;
+  xp: number;
+  statPoints: number;
+  skillPoints: number;
+  stats: CharacterStats;
+  vitals: CharacterVitals;
+  skills: Record<string, CharacterSkill>;
+  titles: string[];
+  activeTitle: string | null;
+  reputation: ReputationState;
+  laborCounts?: Partial<Record<LaborKind, number>>;
+}
+
+export type EquipmentSlot =
+  | 'head'
+  | 'body'
+  | 'hands'
+  | 'legs'
+  | 'feet'
+  | 'mainHand'
+  | 'offHand'
+  | 'accessory';
+
+export type ItemCategory =
+  | 'armor'
+  | 'clothing'
+  | 'weapon'
+  | 'tool'
+  | 'consumable'
+  | 'material'
+  | 'misc';
+
+export type ToolKind = 'hatchet' | 'pickaxe' | 'broom';
+
+export interface InventoryItem {
+  id: string;
+  templateId: string;
+  name: string;
+  category: ItemCategory;
+  quantity: number;
+  weight: number;
+  equipSlot?: EquipmentSlot;
+  toolKind?: ToolKind;
+  sellPrice?: number;
+  restoreHunger?: number;
+  restoreHp?: number;
+  description: string;
+}
+
+export type EquippedSlots = Record<EquipmentSlot, string | null>;
+
+export interface InventoryState {
+  gold: number;
+  maxWeight: number;
+  items: InventoryItem[];
+  equipped: EquippedSlots;
+}
+
+export interface MarketListing {
+  itemId: string;
+  name: string;
+  basePrice: number;
+  currentPrice: number;
+  stock: number;
+}
+
+export interface CityMarketState {
+  locationId: string;
+  lastUpdatedDay: number;
+  listings: Record<string, MarketListing>;
+}
+
+export interface WorldState {
+  day: number;
+  hour: number;
+  weather: WeatherType;
+  currentLocationId: string;
+  cityMarkets: Record<string, CityMarketState>;
+}
+
+export type ChronicleCategory =
+  | 'arrival'
+  | 'travel'
+  | 'labor'
+  | 'combat'
+  | 'market'
+  | 'milestone';
+
+export interface ChronicleEntry {
+  id: string;
+  day: number;
+  hour: number;
+  locationId: string;
+  category: ChronicleCategory;
+  text: string;
+}
+
+export interface SaveSlotData {
+  slotId: SlotId;
+  createdAt: string;
+  updatedAt: string;
+  worldState: WorldState;
+  character: CharacterState;
+  inventory: InventoryState;
+  chronicles: ChronicleEntry[];
+}
+
+export interface DiscoveredRaceRecord {
+  raceId: RaceId;
+  discoveredAt: string;
+  firstSlotId: SlotId | null;
+}
+
+export interface CompendiumData {
+  discoveredRaces: Partial<Record<RaceId, DiscoveredRaceRecord>>;
+}

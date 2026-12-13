@@ -1,0 +1,47 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Cinzel", Georgia, "Times New Roman", serif;
+  --font-serif: "Crimson Pro", Georgia, "Times New Roman", serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-parchment: #F4EFE6;
+  --color-parchment-deep: #EAE2D3;
+  --color-parchment-hover: #E2D8C5;
+  --color-ink: #1E1B18;
+  --color-ink-muted: #5C5346;
+  --color-border-ledger: #C8BFA8;
+  --color-crimson: #8B2635;
+  --color-brass: #A67C37;
+  --color-moss: #3A5A40;
+}
+
+@layer base {
+  body {
+    font-family: var(--font-serif);
+    background-color: var(--color-parchment);
+    color: var(--color-ink);
+    background-image:
+      radial-gradient(circle at 20% 15%, rgba(166, 124, 55, 0.05), transparent 45%),
+      radial-gradient(circle at 85% 80%, rgba(139, 38, 53, 0.04), transparent 50%);
+  }
+}
+
+/* Tactile ledger scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #EAE2D3;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #C8BFA8;
+  border-radius: 2px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #A67C37;
+}

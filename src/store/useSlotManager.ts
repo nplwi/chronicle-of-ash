@@ -1,15 +1,19 @@
 import { del, get, set } from 'idb-keyval';
 import { create } from 'zustand';
+import type { ItemTemplate } from '../core/data/items';
 import type { LocationAction } from '../core/data/locations';
 import {
   allocateStatPoint,
+  applyCombatVictory,
   applyLocationAction,
+  applyPlayerDefeat,
   applyWorldOutcome,
   dropInventoryItem,
   equipInventoryItem,
   sellInventoryItem,
   setActiveTitle,
   unequipSlot,
+  upgradeSkillPoint,
   useInventoryItem,
   type WorldOutcomeInput,
 } from '../core/engine/worldActions';
@@ -65,6 +69,17 @@ export interface SlotManagerState {
   useItem: (itemId: string) => Promise<void>;
   dropItem: (itemId: string) => Promise<void>;
   sellItem: (itemId: string, quantity?: number) => Promise<void>;
+  upgradeSkill: (skillId: string) => Promise<void>;
+  changeZone: (locationId: string, zoneName: string) => Promise<void>;
+  recordCombatVictory: (payload: {
+    monsterName: string;
+    xp: number;
+    gold: number;
+    drops: ItemTemplate[];
+    isBoss?: boolean;
+  }) => Promise<void>;
+  recordPlayerDefeat: () => Promise<void>;
+  updateSlot: (updater: (slot: SaveSlotData) => SaveSlotData) => Promise<void>;
 }
 
 export const useSlotManager = create<SlotManagerState>((setState, getState) => ({
@@ -379,6 +394,79 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => (
     const { activeSlot } = getState();
     if (!activeSlot) return;
     const updated = sellInventoryItem(activeSlot, itemId, quantity);
+    await set(slotStorageKey(updated.slotId), updated);
+    setState((state) => ({
+      activeSlot: updated,
+      slots: { ...state.slots, [updated.slotId]: updated },
+    }));
+  },
+
+  upgradeSkill: async (skillId) => {
+    const { activeSlot } = getState();
+    if (!activeSlot) return;
+    const updated = upgradeSkillPoint(activeSlot, skillId);
+    await set(slotStorageKey(updated.slotId), updated);
+    setState((state) => ({
+      activeSlot: updated,
+      slots: { ...state.slots, [updated.slotId]: updated },
+    }));
+  },
+
+  changeZone: async (locationId, zoneName) => {
+    const { activeSlot } = getState();
+    if (!activeSlot) return;
+    const updated: SaveSlotData = {
+      ...activeSlot,
+      updatedAt: new Date().toISOString(),
+      worldState: {
+        ...activeSlot.worldState,
+        currentLocationId: locationId,
+      },
+      chronicles: [
+        {
+          id: `chronicle-${activeSlot.slotId}-zone-${Date.now()}`,
+          day: activeSlot.worldState.day,
+          hour: activeSlot.worldState.hour,
+          locationId,
+          category: 'travel' as const,
+          text: `Entered ${zoneName}.`,
+        },
+        ...activeSlot.chronicles,
+      ].slice(0, 100),
+    };
+    await set(slotStorageKey(updated.slotId), updated);
+    setState((state) => ({
+      activeSlot: updated,
+      slots: { ...state.slots, [updated.slotId]: updated },
+    }));
+  },
+
+  recordCombatVictory: async (payload) => {
+    const { activeSlot } = getState();
+    if (!activeSlot) return;
+    const updated = applyCombatVictory(activeSlot, payload);
+    await set(slotStorageKey(updated.slotId), updated);
+    setState((state) => ({
+      activeSlot: updated,
+      slots: { ...state.slots, [updated.slotId]: updated },
+    }));
+  },
+
+  recordPlayerDefeat: async () => {
+    const { activeSlot } = getState();
+    if (!activeSlot) return;
+    const updated = applyPlayerDefeat(activeSlot);
+    await set(slotStorageKey(updated.slotId), updated);
+    setState((state) => ({
+      activeSlot: updated,
+      slots: { ...state.slots, [updated.slotId]: updated },
+    }));
+  },
+
+  updateSlot: async (updater) => {
+    const { activeSlot } = getState();
+    if (!activeSlot) return;
+    const updated = updater(activeSlot);
     await set(slotStorageKey(updated.slotId), updated);
     setState((state) => ({
       activeSlot: updated,

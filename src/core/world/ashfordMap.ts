@@ -41,6 +41,9 @@ export const TILE_COLLISION: Record<TileType, TileCollision> = {
 
 export type EntityKind =
   | 'npc'
+  | 'scholar'
+  | 'trainer_captain'
+  | 'trainer_smith'
   | 'job_sweep'
   | 'job_haul'
   | 'job_charcoal'

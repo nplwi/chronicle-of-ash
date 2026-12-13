@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Backpack,
   Cloud,
@@ -20,9 +20,12 @@ import {
 import { ITEM_TEMPLATES } from '../core/data/items';
 import { LOCATIONS } from '../core/data/locations';
 import { RACE_BY_ID } from '../core/data/races';
-import { isStarvationImmune } from '../core/engine/worldActions';
+import { SKILL_BY_ID } from '../core/data/skills';
+import { computeDerivedStats } from '../core/engine/derivedStats';
+import { clamp, isStarvationImmune } from '../core/engine/worldActions';
 import type { SaveSlotData, WeatherType } from '../core/types/saveSlot';
 import type { WorldEntity } from '../core/world/ashfordMap';
+import type { MonsterArchetype } from '../core/world/monsters';
 import { useSlotManager } from '../store/useSlotManager';
 import { LedgerDrawers, type DrawerTab } from './hud/LedgerDrawers';
 import { GameWorldCanvas } from './world/GameWorldCanvas';
@@ -95,8 +98,18 @@ interface GameHudProps {
 }
 
 export function GameHud({ slot }: GameHudProps) {
-  const { saveAndReturnToSlots, applyOutcome, sellItem, isLoading } =
-    useSlotManager();
+  const {
+    saveAndReturnToSlots,
+    applyOutcome,
+    sellItem,
+    useItem,
+    changeZone,
+    recordCombatVictory,
+    recordPlayerDefeat,
+    updateSlot,
+    isLoading,
+  } = useSlotManager();
+
   const [activeEntity, setActiveEntity] = useState<WorldEntity | null>(null);
   const [nearbyEntity, setNearbyEntity] = useState<WorldEntity | null>(null);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>(null);
@@ -110,10 +123,18 @@ export function GameHud({ slot }: GameHudProps) {
   const starving =
     character.vitals.hunger === 0 && !isStarvationImmune(character.race);
 
+  const derivedStats = useMemo(() => computeDerivedStats(slot), [slot]);
+
   const mainHandItem = inventory.equipped.mainHand
     ? inventory.items.find((i) => i.id === inventory.equipped.mainHand)
     : undefined;
   const equippedTool = mainHandItem?.toolKind ?? null;
+  const hotbar = character.hotbar ?? [
+    null,
+    null,
+    'item:stale_bread',
+    'item:linen_bandage',
+  ];
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -193,16 +214,112 @@ export function GameHud({ slot }: GameHudProps) {
     }
   };
 
+  const handleMonsterDefeated = (arch: MonsterArchetype) => {
+    const gold =
+      arch.goldMin +
+      Math.floor(Math.random() * (arch.goldMax - arch.goldMin + 1));
+    const drops = arch.dropTable
+      .filter((d) => Math.random() < d.chance)
+      .map((d) => d.item);
+    void recordCombatVictory({
+      monsterName: arch.name,
+      xp: arch.xpReward,
+      gold,
+      drops,
+      isBoss: arch.isBoss,
+    });
+  };
+
+  const handlePlayerDamaged = (damage: number) => {
+    if (character.vitals.hp - damage <= 0) {
+      void recordPlayerDefeat();
+      return;
+    }
+    void updateSlot((s) => ({
+      ...s,
+      character: {
+        ...s.character,
+        vitals: {
+          ...s.character.vitals,
+          hp: Math.max(0, s.character.vitals.hp - damage),
+        },
+      },
+    }));
+  };
+
+  const handleUseActiveSkill = (
+    _skillId: string,
+    mpCost: number,
+    staminaCost: number,
+    healAmount = 0
+  ) => {
+    void updateSlot((s) => ({
+      ...s,
+      character: {
+        ...s.character,
+        vitals: {
+          ...s.character.vitals,
+          mp: clamp(s.character.vitals.mp - mpCost, 0, s.character.vitals.maxMp),
+          stamina: clamp(
+            s.character.vitals.stamina - staminaCost,
+            0,
+            s.character.vitals.maxStamina
+          ),
+          hp: clamp(
+            s.character.vitals.hp + healAmount,
+            0,
+            s.character.vitals.maxHp
+          ),
+        },
+      },
+    }));
+  };
+
+  const handleUseHotbarItem = (templateId: string) => {
+    const item = inventory.items.find((i) => i.templateId === templateId);
+    if (item) void useItem(item.id);
+  };
+
+  const renderHotbarLabel = (entry: string | null) => {
+    if (!entry) return 'Empty';
+    if (entry.startsWith('skill:')) {
+      const sid = entry.slice(6);
+      const known = character.skills[sid];
+      const def = SKILL_BY_ID[sid];
+      if (!known || !def) return `${def?.name ?? sid} (Locked)`;
+      return def.name;
+    }
+    if (entry.startsWith('item:')) {
+      const tid = entry.slice(5);
+      const found = inventory.items.find((i) => i.templateId === tid);
+      const tpl = ITEM_TEMPLATES[tid];
+      return found ? `${found.name} (${found.quantity})` : `${tpl?.name ?? tid} (0)`;
+    }
+    return entry;
+  };
+
   return (
     <div className="relative h-screen w-screen overflow-hidden select-none bg-[#2A2521] text-[#1E1B18]">
       {/* 100% FULLSCREEN 2D WORLD CANVAS */}
       <GameWorldCanvas
+        zoneId={worldState.currentLocationId}
         race={character.race}
         equippedTool={equippedTool}
+        derivedStats={derivedStats}
+        skills={character.skills}
+        intStat={character.stats.int}
+        mp={character.vitals.mp}
+        stamina={character.vitals.stamina}
+        hotbar={hotbar}
         isModalOpen={Boolean(activeEntity) || Boolean(drawerTab)}
         onInteractEntity={(entity) => setActiveEntity(entity)}
         onStrikeEntity={handleStrikeEntity}
         onNearbyEntityChange={setNearbyEntity}
+        onZoneTransition={(id, name) => void changeZone(id, name)}
+        onMonsterDefeated={handleMonsterDefeated}
+        onPlayerDamaged={handlePlayerDamaged}
+        onUseActiveSkill={handleUseActiveSkill}
+        onUseHotbarItem={handleUseHotbarItem}
       />
 
       {/* TOP-LEFT FLOATING COMPACT STATUS */}
@@ -275,6 +392,12 @@ export function GameHud({ slot }: GameHudProps) {
             Starving! Eat food soon
           </div>
         )}
+        {derivedStats.isOverburdened && (
+          <div className="mt-1.5 border border-[#A67C37] bg-[#A67C37]/15 px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#8B2635]">
+            Overburdened ({derivedStats.equippedWeight.toFixed(1)}/
+            {derivedStats.strWeightThreshold.toFixed(1)} st)
+          </div>
+        )}
       </aside>
 
       {/* TOP-RIGHT WORLD & QUICK MENU BAR */}
@@ -306,7 +429,6 @@ export function GameHud({ slot }: GameHudProps) {
           </div>
         </div>
 
-        {/* Hotkey Icon Buttons */}
         <nav
           aria-label="Ledger Quick Menus"
           className="flex flex-wrap items-center gap-1.5"
@@ -365,8 +487,8 @@ export function GameHud({ slot }: GameHudProps) {
         </nav>
       </header>
 
-      {/* BOTTOM-CENTER CONTROL PILL & CONTEXT PROMPT */}
-      <div className="pointer-events-none fixed right-0 bottom-3 left-0 z-20 flex flex-col items-center gap-2 px-3">
+      {/* BOTTOM-CENTER HOTBAR, CONTEXT PROMPT & CONTROL PILL */}
+      <div className="pointer-events-none fixed right-0 bottom-3 left-0 z-20 flex flex-col items-center gap-1.5 px-3">
         {nearbyEntity && (
           <button
             type="button"
@@ -385,12 +507,31 @@ export function GameHud({ slot }: GameHudProps) {
           </button>
         )}
 
+        {/* 1-4 Hotbar */}
+        <div className="pointer-events-auto flex flex-wrap justify-center gap-1.5">
+          {[0, 1, 2, 3].map((idx) => (
+            <div
+              key={idx}
+              className="flex items-center gap-1.5 border border-[#C8BFA8] bg-[#F4EFE6]/92 px-2.5 py-1 font-mono text-[10px] text-[#1E1B18] shadow-sm"
+            >
+              <span className="border border-[#C8BFA8] bg-[#EAE2D3] px-1 font-bold text-[#8B2635]">
+                {idx + 1}
+              </span>
+              <span className="max-w-[115px] truncate">
+                {renderHotbarLabel(hotbar[idx] ?? null)}
+              </span>
+            </div>
+          ))}
+        </div>
+
         <div className="border border-[#C8BFA8] bg-[#F4EFE6]/92 px-4 py-1.5 font-mono text-[11px] text-[#5C5346] shadow-[0_2px_10px_rgba(30,27,24,0.2)]">
           <strong className="text-[#1E1B18]">WASD</strong>: Move{' '}
           <span className="text-[#C8BFA8]">|</span>{' '}
           <strong className="text-[#1E1B18]">SPACE</strong>: Jump{' '}
           <span className="text-[#C8BFA8]">|</span>{' '}
           <strong className="text-[#1E1B18]">CLICK/J</strong>: Strike{' '}
+          <span className="text-[#C8BFA8]">|</span>{' '}
+          <strong className="text-[#1E1B18]">1-4</strong>: Skills/Items{' '}
           <span className="text-[#C8BFA8]">|</span>{' '}
           <strong className="text-[#1E1B18]">E</strong>: Interact
         </div>
@@ -401,9 +542,11 @@ export function GameHud({ slot }: GameHudProps) {
         entity={activeEntity}
         slot={slot}
         equippedTool={equippedTool}
+        shopDiscountPct={derivedStats.shopDiscountPct}
         onClose={() => setActiveEntity(null)}
         onApplyOutcome={applyOutcome}
         onSellItem={sellItem}
+        onUpdateSlot={updateSlot}
       />
 
       {/* PARCHMENT LEDGER DRAWERS ([C], [I], [L]) */}

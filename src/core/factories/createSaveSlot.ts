@@ -88,6 +88,9 @@ export function createInitialSaveSlot(
         infamy: 0,
         factions: {},
       },
+      trainingQuests: {},
+      monsterKills: 0,
+      hotbar: [null, null, 'item:stale_bread', 'item:linen_bandage'],
     },
     inventory: {
       gold: 0,

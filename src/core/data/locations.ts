@@ -62,6 +62,34 @@ export const LOCATIONS: Record<string, LocationDefinition> = {
       },
     ],
   },
+  ashford_sewers: {
+    id: 'ashford_sewers',
+    name: 'Ashford Sewers & Brush',
+    region: 'Sub-Gate Culverts',
+    description: 'Damp stone culverts and overgrown ditches teeming with giant rats and ash slimes.',
+    actions: [],
+  },
+  whispering_woods: {
+    id: 'whispering_woods',
+    name: 'Whispering Woods',
+    region: 'Eastern Borderlands',
+    description: 'Ash-dusted pines haunted by dire wolves, goblin scouts, and forest bandits.',
+    actions: [],
+  },
+  scorched_crags: {
+    id: 'scorched_crags',
+    name: 'Scorched Crags',
+    region: 'Cinder Wastes',
+    description: 'Jagged basalt ridges patrolled by crag ogres, stone golems, and scorched wyverns.',
+    actions: [],
+  },
+  abyssal_rift: {
+    id: 'abyssal_rift',
+    name: 'Abyssal Rift',
+    region: 'The Sundered Kiln',
+    description: 'A smoldering tear in the earth where lesser demons guard Malakor, Archdemon of Ash.',
+    actions: [],
+  },
 };
 
 export const DEFAULT_LOCATION_ID = 'ashford_outskirts';

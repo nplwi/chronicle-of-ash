@@ -1,54 +1,146 @@
 import { useEffect, useRef, useState } from 'react';
-import type { RaceId, ToolKind } from '../../core/types/saveSlot';
+import { SKILL_BY_ID } from '../../core/data/skills';
+import type { DerivedStats } from '../../core/engine/derivedStats';
+import type {
+  CharacterSkill,
+  RaceId,
+  ToolKind,
+} from '../../core/types/saveSlot';
+import { TILE_COLLISION, TILE_SIZE, type WorldEntity } from '../../core/world/ashfordMap';
 import {
-  ASHFORD_GRID,
-  INITIAL_WORLD_ENTITIES,
-  MAP_COLS,
-  MAP_ROWS,
-  PLAYER_SPAWN,
-  TILE_COLLISION,
-  TILE_SIZE,
-  type WorldEntity,
-} from '../../core/world/ashfordMap';
+  MONSTER_ARCHETYPES,
+  type MonsterArchetype,
+} from '../../core/world/monsters';
+import { WORLD_ZONES, type ZoneDefinition } from '../../core/world/zones';
 import {
   drawEntity,
+  drawMonster,
   drawPlayer,
+  drawPortal,
+  drawProjectile,
   drawTile,
   type FacingDir,
 } from './pixelArtRenderer';
 
 const PIXEL_SCALE = 2.25;
-const MOVE_SPEED = 124;
+const BASE_MOVE_SPEED = 124;
 const GRAVITY = 640;
-const JUMP_VELOCITY = 200;
-const SWING_DURATION = 0.22;
+const JUMP_VELOCITY = 205;
+const BASE_SWING_DURATION = 0.22;
 
-interface FloatingFeedback {
+interface FloatingText {
   x: number;
   y: number;
   text: string;
+  color: string;
+  life: number;
+}
+
+interface ActiveMonster {
+  uid: string;
+  archetype: MonsterArchetype;
+  spawnX: number;
+  spawnY: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  hp: number;
+  patrolAngle: number;
+  patrolTimer: number;
+  windupTimer: number;
+  cooldownTimer: number;
+  hitFlash: number;
+  respawnTimer: number;
+}
+
+interface ActiveProjectile {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  damage: number;
+  fromPlayer: boolean;
+  lifeDrain?: boolean;
+  color: string;
+  radius: number;
   life: number;
 }
 
 interface GameWorldCanvasProps {
+  zoneId: string;
   race: RaceId;
   equippedTool: ToolKind | null;
+  derivedStats: DerivedStats;
+  skills: Record<string, CharacterSkill>;
+  intStat: number;
+  mp: number;
+  stamina: number;
+  hotbar: (string | null)[];
   isModalOpen: boolean;
   onInteractEntity: (entity: WorldEntity) => void;
   onStrikeEntity: (entity: WorldEntity) => void;
   onNearbyEntityChange: (entity: WorldEntity | null) => void;
+  onZoneTransition: (targetZoneId: string, targetZoneName: string) => void;
+  onMonsterDefeated: (archetype: MonsterArchetype) => void;
+  onPlayerDamaged: (damage: number) => void;
+  onUseActiveSkill: (
+    skillId: string,
+    mpCost: number,
+    staminaCost: number,
+    healAmount?: number
+  ) => void;
+  onUseHotbarItem: (templateId: string) => void;
 }
 
-function isTileBlocked(tx: number, ty: number, z: number): boolean {
-  if (tx < 0 || ty < 0 || tx >= MAP_COLS || ty >= MAP_ROWS) return true;
-  const tile = ASHFORD_GRID[ty]?.[tx] ?? 'wall';
+function createZoneMonsters(zone: ZoneDefinition): ActiveMonster[] {
+  return zone.monsterSpawns
+    .map((sp, idx) => {
+      const arch = MONSTER_ARCHETYPES[sp.archetypeId];
+      if (!arch) return null;
+      const sx = sp.tx * TILE_SIZE;
+      const sy = sp.ty * TILE_SIZE;
+      return {
+        uid: `${zone.id}-m-${idx}`,
+        archetype: arch,
+        spawnX: sx,
+        spawnY: sy,
+        x: sx,
+        y: sy,
+        vx: 0,
+        vy: 0,
+        hp: arch.maxHp,
+        patrolAngle: Math.random() * Math.PI * 2,
+        patrolTimer: 1 + Math.random() * 2,
+        windupTimer: 0,
+        cooldownTimer: 0,
+        hitFlash: 0,
+        respawnTimer: 0,
+      };
+    })
+    .filter((m): m is ActiveMonster => Boolean(m));
+}
+
+function isTileBlocked(
+  zone: ZoneDefinition,
+  tx: number,
+  ty: number,
+  z: number
+): boolean {
+  if (tx < 0 || ty < 0 || tx >= zone.cols || ty >= zone.rows) return true;
+  const tile = zone.grid[ty]?.[tx] ?? 'wall';
   const col = TILE_COLLISION[tile];
   if (col === 'solid') return true;
   if (col === 'low' && z < 6) return true;
   return false;
 }
 
-function canStandAt(x: number, y: number, z: number): boolean {
+function canStandAt(
+  zone: ZoneDefinition,
+  x: number,
+  y: number,
+  z: number
+): boolean {
   const r = 7;
   const corners = [
     [x - r, y - r + 4],
@@ -60,10 +152,10 @@ function canStandAt(x: number, y: number, z: number): boolean {
   for (const [cx, cy] of corners) {
     const tx = Math.floor(cx / TILE_SIZE);
     const ty = Math.floor(cy / TILE_SIZE);
-    if (isTileBlocked(tx, ty, z)) return false;
+    if (isTileBlocked(zone, tx, ty, z)) return false;
   }
 
-  for (const entity of INITIAL_WORLD_ENTITIES) {
+  for (const entity of zone.entities) {
     if (entity.solidRadius <= 0) continue;
     const ex = entity.tx * TILE_SIZE;
     const ey = entity.ty * TILE_SIZE;
@@ -76,12 +168,24 @@ function canStandAt(x: number, y: number, z: number): boolean {
 }
 
 export function GameWorldCanvas({
+  zoneId,
   race,
   equippedTool,
+  derivedStats,
+  skills,
+  intStat,
+  mp,
+  stamina,
+  hotbar,
   isModalOpen,
   onInteractEntity,
   onStrikeEntity,
   onNearbyEntityChange,
+  onZoneTransition,
+  onMonsterDefeated,
+  onPlayerDamaged,
+  onUseActiveSkill,
+  onUseHotbarItem,
 }: GameWorldCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [viewport, setViewport] = useState(() => ({
@@ -89,9 +193,11 @@ export function GameWorldCanvas({
     h: Math.max(240, Math.ceil(window.innerHeight / PIXEL_SCALE)),
   }));
 
+  const initialZone = WORLD_ZONES[zoneId] ?? WORLD_ZONES.ashford_outskirts;
   const stateRef = useRef({
-    x: PLAYER_SPAWN.x,
-    y: PLAYER_SPAWN.y,
+    zoneId: initialZone.id,
+    x: initialZone.defaultSpawn.x,
+    y: initialZone.defaultSpawn.y,
     z: 0,
     vz: 0,
     camX: 0,
@@ -100,30 +206,84 @@ export function GameWorldCanvas({
     isMoving: false,
     swingTimer: 0,
     swingCooldown: 0,
+    portalCooldown: 0.8,
+    skillCooldowns: new Map<string, number>(),
     hitFlashes: new Map<string, number>(),
-    feedbacks: [] as FloatingFeedback[],
+    monsters: createZoneMonsters(initialZone),
+    projectiles: [] as ActiveProjectile[],
+    slashWaveTimer: 0,
+    feedbacks: [] as FloatingText[],
     keys: new Set<string>(),
     lastNearbyId: null as string | null,
+    pendingSpawn: null as { tx: number; ty: number } | null,
   });
 
   const propsRef = useRef({
+    zoneId,
     race,
     equippedTool,
+    derivedStats,
+    skills,
+    intStat,
+    mp,
+    stamina,
+    hotbar,
     isModalOpen,
     onInteractEntity,
     onStrikeEntity,
     onNearbyEntityChange,
+    onZoneTransition,
+    onMonsterDefeated,
+    onPlayerDamaged,
+    onUseActiveSkill,
+    onUseHotbarItem,
     viewport,
   });
   propsRef.current = {
+    zoneId,
     race,
     equippedTool,
+    derivedStats,
+    skills,
+    intStat,
+    mp,
+    stamina,
+    hotbar,
     isModalOpen,
     onInteractEntity,
     onStrikeEntity,
     onNearbyEntityChange,
+    onZoneTransition,
+    onMonsterDefeated,
+    onPlayerDamaged,
+    onUseActiveSkill,
+    onUseHotbarItem,
     viewport,
   };
+
+  // Sync zone changes (including respawn in ashford_outskirts on defeat or portal entry)
+  useEffect(() => {
+    const st = stateRef.current;
+    if (st.zoneId !== zoneId) {
+      const nextZone = WORLD_ZONES[zoneId] ?? WORLD_ZONES.ashford_outskirts;
+      st.zoneId = nextZone.id;
+      if (st.pendingSpawn) {
+        st.x = st.pendingSpawn.tx * TILE_SIZE;
+        st.y = st.pendingSpawn.ty * TILE_SIZE;
+        st.pendingSpawn = null;
+      } else {
+        st.x = nextZone.defaultSpawn.x;
+        st.y = nextZone.defaultSpawn.y;
+      }
+      st.z = 0;
+      st.vz = 0;
+      st.portalCooldown = 0.9;
+      st.monsters = createZoneMonsters(nextZone);
+      st.projectiles = [];
+      st.lastNearbyId = null;
+      propsRef.current.onNearbyEntityChange(null);
+    }
+  }, [zoneId]);
 
   useEffect(() => {
     const onResize = () => {
@@ -136,14 +296,49 @@ export function GameWorldCanvas({
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
+  const damageMonster = (
+    m: ActiveMonster,
+    rawDmg: number,
+    isCrit: boolean,
+    kbX: number,
+    kbY: number
+  ) => {
+    const st = stateRef.current;
+    m.hp -= rawDmg;
+    m.hitFlash = 0.14;
+    m.vx += kbX;
+    m.vy += kbY;
+    st.feedbacks.push({
+      x: m.x,
+      y: m.y - m.archetype.radius - 10,
+      text: isCrit ? `CRIT -${rawDmg}!` : `-${rawDmg}`,
+      color: isCrit ? '#F2A649' : '#F4EFE6',
+      life: 0.85,
+    });
+    if (m.hp <= 0) {
+      m.hp = 0;
+      m.respawnTimer = 14;
+      m.windupTimer = 0;
+      st.feedbacks.push({
+        x: m.x,
+        y: m.y - 24,
+        text: `+${m.archetype.xpReward} XP`,
+        color: '#A67C37',
+        life: 1.1,
+      });
+      propsRef.current.onMonsterDefeated(m.archetype);
+    }
+  };
+
   const triggerSwing = (forcedFacing?: FacingDir) => {
     const st = stateRef.current;
-    if (st.swingCooldown > 0 || propsRef.current.isModalOpen) return;
-    if (forcedFacing) {
-      st.facing = forcedFacing;
-    }
-    st.swingTimer = SWING_DURATION;
-    st.swingCooldown = 0.28;
+    const { derivedStats: ds, isModalOpen: modalOpen } = propsRef.current;
+    if (st.swingCooldown > 0 || modalOpen) return;
+    if (forcedFacing) st.facing = forcedFacing;
+
+    const swingDur = BASE_SWING_DURATION / ds.swingSpeedMultiplier;
+    st.swingTimer = swingDur;
+    st.swingCooldown = 0.28 / ds.swingSpeedMultiplier;
 
     const dirVec =
       st.facing === 'right'
@@ -154,10 +349,26 @@ export function GameWorldCanvas({
             ? { dx: 0, dy: -1 }
             : { dx: 0, dy: 1 };
 
-    const hitX = st.x + dirVec.dx * 22;
-    const hitY = st.y + dirVec.dy * 22;
+    const hitX = st.x + dirVec.dx * 24;
+    const hitY = st.y + dirVec.dy * 24;
 
-    for (const entity of INITIAL_WORLD_ENTITIES) {
+    // 1. Check Monsters
+    let hitMonster = false;
+    for (const m of st.monsters) {
+      if (m.hp <= 0) continue;
+      if (Math.hypot(hitX - m.x, hitY - m.y) <= m.archetype.radius + 20) {
+        const isCrit = Math.random() * 100 < ds.critChancePct;
+        const dmg = Math.round(ds.meleeDamage * (isCrit ? 1.65 : 1));
+        damageMonster(m, dmg, isCrit, dirVec.dx * 110, dirVec.dy * 110);
+        hitMonster = true;
+      }
+    }
+
+    if (hitMonster) return;
+
+    // 2. Check Gatherable Entities
+    const zone = WORLD_ZONES[st.zoneId] ?? WORLD_ZONES.ashford_outskirts;
+    for (const entity of zone.entities) {
       if (!entity.strikeable) continue;
       const ex = entity.tx * TILE_SIZE;
       const ey = entity.ty * TILE_SIZE;
@@ -173,6 +384,7 @@ export function GameWorldCanvas({
           x: ex,
           y: ey - 24,
           text: label,
+          color: '#F4EFE6',
           life: 0.9,
         });
         propsRef.current.onStrikeEntity(entity);
@@ -181,12 +393,101 @@ export function GameWorldCanvas({
     }
   };
 
+  const triggerHotbarSlot = (slotIdx: number) => {
+    const st = stateRef.current;
+    const p = propsRef.current;
+    if (p.isModalOpen) return;
+    const entry = p.hotbar[slotIdx];
+    if (!entry) return;
+
+    if (entry.startsWith('item:')) {
+      p.onUseHotbarItem(entry.slice(5));
+      return;
+    }
+
+    if (entry.startsWith('skill:')) {
+      const skillId = entry.slice(6);
+      const learned = p.skills[skillId];
+      const def = SKILL_BY_ID[skillId];
+      if (!learned || !def || def.kind !== 'active') return;
+      if ((st.skillCooldowns.get(skillId) ?? 0) > 0) return;
+      if (p.mp < def.mpCost || p.stamina < def.staminaCost) {
+        st.feedbacks.push({
+          x: st.x,
+          y: st.y - 24,
+          text: p.mp < def.mpCost ? 'Low MP' : 'Low Stamina',
+          color: '#8B2635',
+          life: 0.8,
+        });
+        return;
+      }
+
+      st.skillCooldowns.set(skillId, def.cooldownSec);
+
+      const dirVec =
+        st.facing === 'right'
+          ? { dx: 1, dy: 0 }
+          : st.facing === 'left'
+            ? { dx: -1, dy: 0 }
+            : st.facing === 'up'
+              ? { dx: 0, dy: -1 }
+              : { dx: 0, dy: 1 };
+
+      if (skillId === 'heavy_smash') {
+        st.slashWaveTimer = 0.25;
+        const dmg = Math.round(
+          p.derivedStats.meleeDamage * (1.6 + learned.level * 0.04)
+        );
+        for (const m of st.monsters) {
+          if (m.hp <= 0) continue;
+          if (Math.hypot(m.x - st.x, m.y - st.y) <= 56) {
+            const dx = m.x - st.x || 1;
+            const dy = m.y - st.y;
+            const len = Math.hypot(dx, dy) || 1;
+            damageMonster(m, dmg, true, (dx / len) * 160, (dy / len) * 160);
+          }
+        }
+        p.onUseActiveSkill(skillId, def.mpCost, def.staminaCost);
+      } else if (skillId === 'fireball') {
+        const dmg = Math.round(14 + p.intStat * 2.2 + learned.level * 2);
+        st.projectiles.push({
+          x: st.x + dirVec.dx * 10,
+          y: st.y + dirVec.dy * 10,
+          vx: dirVec.dx * 210,
+          vy: dirVec.dy * 210,
+          damage: dmg,
+          fromPlayer: true,
+          color: '#D96B27',
+          radius: 5,
+          life: 1.4,
+        });
+        p.onUseActiveSkill(skillId, def.mpCost, def.staminaCost);
+      } else if (skillId === 'dark_necromancy') {
+        const dmg = Math.round(12 + p.intStat * 1.8 + learned.level * 1.5);
+        st.projectiles.push({
+          x: st.x + dirVec.dx * 10,
+          y: st.y + dirVec.dy * 10,
+          vx: dirVec.dx * 195,
+          vy: dirVec.dy * 195,
+          damage: dmg,
+          fromPlayer: true,
+          lifeDrain: true,
+          color: '#8B2635',
+          radius: 5,
+          life: 1.4,
+        });
+        p.onUseActiveSkill(skillId, def.mpCost, def.staminaCost);
+      }
+    }
+  };
+
   useEffect(() => {
     const findNearest = (): WorldEntity | null => {
       const st = stateRef.current;
+      const zone = WORLD_ZONES[st.zoneId] ?? WORLD_ZONES.ashford_outskirts;
       let best: WorldEntity | null = null;
       let bestDist = 46;
-      for (const entity of INITIAL_WORLD_ENTITIES) {
+      for (const entity of zone.entities) {
         const dist = Math.hypot(
           st.x - entity.tx * TILE_SIZE,
           st.y - entity.ty * TILE_SIZE
@@ -238,6 +539,8 @@ export function GameWorldCanvas({
           e.preventDefault();
           propsRef.current.onInteractEntity(nearest);
         }
+      } else if (['1', '2', '3', '4'].includes(key)) {
+        triggerHotbarSlot(Number(key) - 1);
       }
     };
 
@@ -269,17 +572,24 @@ export function GameWorldCanvas({
       lastTime = now;
 
       const st = stateRef.current;
-      const {
-        race: curRace,
-        equippedTool: curTool,
-        isModalOpen: modalOpen,
-        viewport: vp,
-      } = propsRef.current;
+      const p = propsRef.current;
+      const zone = WORLD_ZONES[st.zoneId] ?? WORLD_ZONES.ashford_outskirts;
 
-      if (modalOpen) {
+      if (p.isModalOpen) {
         st.keys.clear();
       }
 
+      // Cooldowns
+      if (st.portalCooldown > 0)
+        st.portalCooldown = Math.max(0, st.portalCooldown - dt);
+      if (st.slashWaveTimer > 0)
+        st.slashWaveTimer = Math.max(0, st.slashWaveTimer - dt);
+      for (const [sid, cd] of st.skillCooldowns.entries()) {
+        if (cd - dt <= 0) st.skillCooldowns.delete(sid);
+        else st.skillCooldowns.set(sid, cd - dt);
+      }
+
+      // Player Movement (affected by Equipment Weight Penalty)
       let vx = 0;
       let vy = 0;
       if (st.keys.has('w') || st.keys.has('arrowup')) vy -= 1;
@@ -299,11 +609,12 @@ export function GameWorldCanvas({
           st.facing = vy > 0 ? 'down' : 'up';
         }
 
-        const nx = st.x + vx * MOVE_SPEED * dt;
-        const ny = st.y + vy * MOVE_SPEED * dt;
+        const speed = BASE_MOVE_SPEED * p.derivedStats.moveSpeedMultiplier;
+        const nx = st.x + vx * speed * dt;
+        const ny = st.y + vy * speed * dt;
 
-        if (canStandAt(nx, st.y, st.z)) st.x = nx;
-        if (canStandAt(st.x, ny, st.z)) st.y = ny;
+        if (canStandAt(zone, nx, st.y, st.z)) st.x = nx;
+        if (canStandAt(zone, st.x, ny, st.z)) st.y = ny;
       } else {
         st.isMoving = false;
       }
@@ -321,6 +632,207 @@ export function GameWorldCanvas({
       if (st.swingCooldown > 0)
         st.swingCooldown = Math.max(0, st.swingCooldown - dt);
 
+      // Portal Check
+      if (st.portalCooldown <= 0 && !p.isModalOpen) {
+        for (const portal of zone.portals) {
+          const dist = Math.hypot(
+            st.x - portal.tx * TILE_SIZE,
+            st.y - portal.ty * TILE_SIZE
+          );
+          if (dist < 18) {
+            const target = WORLD_ZONES[portal.targetZoneId];
+            if (target) {
+              st.pendingSpawn = {
+                tx: portal.targetSpawnTx,
+                ty: portal.targetSpawnTy,
+              };
+              st.portalCooldown = 1.0;
+              p.onZoneTransition(target.id, target.name);
+              break;
+            }
+          }
+        }
+      }
+
+      // Monster AI Update
+      if (!p.isModalOpen) {
+        for (const m of st.monsters) {
+          if (m.hitFlash > 0) m.hitFlash = Math.max(0, m.hitFlash - dt);
+          if (m.cooldownTimer > 0)
+            m.cooldownTimer = Math.max(0, m.cooldownTimer - dt);
+
+          // Knockback decay
+          if (Math.abs(m.vx) > 1 || Math.abs(m.vy) > 1) {
+            const knx = m.x + m.vx * dt;
+            const kny = m.y + m.vy * dt;
+            if (canStandAt(zone, knx, m.y, 0)) m.x = knx;
+            if (canStandAt(zone, m.x, kny, 0)) m.y = kny;
+            m.vx *= Math.pow(0.05, dt);
+            m.vy *= Math.pow(0.05, dt);
+          }
+
+          if (m.hp <= 0) {
+            m.respawnTimer -= dt;
+            if (m.respawnTimer <= 0) {
+              m.hp = m.archetype.maxHp;
+              m.x = m.spawnX;
+              m.y = m.spawnY;
+            }
+            continue;
+          }
+
+          const distToPlayer = Math.hypot(st.x - m.x, st.y - m.y);
+          const effectiveAggro =
+            m.archetype.aggroRadius * p.derivedStats.aggroMultiplier;
+
+          // Wind-up state
+          if (m.windupTimer > 0) {
+            m.windupTimer -= dt;
+            if (m.windupTimer <= 0) {
+              m.cooldownTimer = m.archetype.cooldownSec;
+              if (m.archetype.attackKind === 'projectile') {
+                const dx = st.x - m.x;
+                const dy = st.y - m.y;
+                const len = Math.hypot(dx, dy) || 1;
+                st.projectiles.push({
+                  x: m.x,
+                  y: m.y,
+                  vx: (dx / len) * 145,
+                  vy: (dy / len) * 145,
+                  damage: m.archetype.damage,
+                  fromPlayer: false,
+                  color: m.archetype.colorSecondary,
+                  radius: 4,
+                  life: 1.6,
+                });
+              } else if (m.archetype.attackKind === 'slam') {
+                // Ground slam can be dodged by jumping (Spacebar)!
+                if (distToPlayer <= m.archetype.attackRange + 6 && st.z < 8) {
+                  applyHitToPlayer(m.archetype.damage);
+                } else if (distToPlayer <= m.archetype.attackRange + 6) {
+                  st.feedbacks.push({
+                    x: st.x,
+                    y: st.y - 22,
+                    text: 'JUMP DODGE!',
+                    color: '#A67C37',
+                    life: 0.75,
+                  });
+                }
+              } else if (distToPlayer <= m.archetype.attackRange + 10) {
+                applyHitToPlayer(m.archetype.damage);
+              }
+            }
+            continue;
+          }
+
+          if (distToPlayer <= effectiveAggro) {
+            if (
+              distToPlayer <= m.archetype.attackRange &&
+              m.cooldownTimer <= 0
+            ) {
+              m.windupTimer = m.archetype.windupSec;
+            } else if (distToPlayer > m.archetype.attackRange * 0.85) {
+              const dx = st.x - m.x;
+              const dy = st.y - m.y;
+              const len = Math.hypot(dx, dy) || 1;
+              const mx = m.x + (dx / len) * m.archetype.speed * dt;
+              const my = m.y + (dy / len) * m.archetype.speed * dt;
+              if (canStandAt(zone, mx, m.y, 0)) m.x = mx;
+              if (canStandAt(zone, m.x, my, 0)) m.y = my;
+            }
+          } else {
+            // Patrol
+            m.patrolTimer -= dt;
+            if (m.patrolTimer <= 0) {
+              m.patrolAngle = Math.random() * Math.PI * 2;
+              m.patrolTimer = 1.5 + Math.random() * 2;
+            }
+            const px =
+              m.x + Math.cos(m.patrolAngle) * (m.archetype.speed * 0.35) * dt;
+            const py =
+              m.y + Math.sin(m.patrolAngle) * (m.archetype.speed * 0.35) * dt;
+            if (
+              Math.hypot(px - m.spawnX, py - m.spawnY) < 48 &&
+              canStandAt(zone, px, py, 0)
+            ) {
+              m.x = px;
+              m.y = py;
+            }
+          }
+        }
+      }
+
+      function applyHitToPlayer(rawDamage: number) {
+        if (Math.random() * 100 < p.derivedStats.dodgeChancePct) {
+          st.feedbacks.push({
+            x: st.x,
+            y: st.y - 22,
+            text: 'DODGED',
+            color: '#A67C37',
+            life: 0.7,
+          });
+          return;
+        }
+        const mitigated = Math.max(
+          1,
+          rawDamage - Math.floor(p.derivedStats.defense * 0.65)
+        );
+        st.feedbacks.push({
+          x: st.x,
+          y: st.y - 22,
+          text: `-${mitigated}`,
+          color: '#8B2635',
+          life: 0.8,
+        });
+        p.onPlayerDamaged(mitigated);
+      }
+
+      // Projectiles Update
+      const remainingProj: ActiveProjectile[] = [];
+      for (const proj of st.projectiles) {
+        proj.x += proj.vx * dt;
+        proj.y += proj.vy * dt;
+        proj.life -= dt;
+        if (proj.life <= 0) continue;
+
+        const tx = Math.floor(proj.x / TILE_SIZE);
+        const ty = Math.floor(proj.y / TILE_SIZE);
+        if (isTileBlocked(zone, tx, ty, 8)) continue;
+
+        let hit = false;
+        if (proj.fromPlayer) {
+          for (const m of st.monsters) {
+            if (m.hp <= 0) continue;
+            if (
+              Math.hypot(proj.x - m.x, proj.y - m.y) <=
+              m.archetype.radius + proj.radius
+            ) {
+              damageMonster(m, proj.damage, false, proj.vx * 0.25, proj.vy * 0.25);
+              if (proj.lifeDrain) {
+                const heal = Math.max(2, Math.round(proj.damage * 0.35));
+                p.onUseActiveSkill('dark_necromancy_heal', 0, 0, heal);
+                st.feedbacks.push({
+                  x: st.x,
+                  y: st.y - 22,
+                  text: `+${heal} HP`,
+                  color: '#3A5A40',
+                  life: 0.8,
+                });
+              }
+              hit = true;
+              break;
+            }
+          }
+        } else if (Math.hypot(proj.x - st.x, proj.y - st.y) <= 10 + proj.radius) {
+          applyHitToPlayer(proj.damage);
+          hit = true;
+        }
+
+        if (!hit) remainingProj.push(proj);
+      }
+      st.projectiles = remainingProj;
+
+      // Hit flashes & floating text
       for (const [id, t] of st.hitFlashes.entries()) {
         if (t - dt <= 0) st.hitFlashes.delete(id);
         else st.hitFlashes.set(id, t - dt);
@@ -329,9 +841,10 @@ export function GameWorldCanvas({
         .map((fb) => ({ ...fb, y: fb.y - 18 * dt, life: fb.life - dt }))
         .filter((fb) => fb.life > 0);
 
+      // Nearby entity prompt
       let nearest: WorldEntity | null = null;
       let bestDist = 46;
-      for (const entity of INITIAL_WORLD_ENTITIES) {
+      for (const entity of zone.entities) {
         const d = Math.hypot(
           st.x - entity.tx * TILE_SIZE,
           st.y - entity.ty * TILE_SIZE
@@ -344,30 +857,31 @@ export function GameWorldCanvas({
       const nearestId = nearest?.id ?? null;
       if (nearestId !== st.lastNearbyId) {
         st.lastNearbyId = nearestId;
-        propsRef.current.onNearbyEntityChange(nearest);
+        p.onNearbyEntityChange(nearest);
       }
 
       // Smooth camera centered on player
-      const worldW = MAP_COLS * TILE_SIZE;
-      const worldH = MAP_ROWS * TILE_SIZE;
+      const worldW = zone.cols * TILE_SIZE;
+      const worldH = zone.rows * TILE_SIZE;
       const targetCamX =
-        vp.w >= worldW
-          ? -(vp.w - worldW) / 2
-          : Math.max(0, Math.min(worldW - vp.w, st.x - vp.w / 2));
+        p.viewport.w >= worldW
+          ? -(p.viewport.w - worldW) / 2
+          : Math.max(0, Math.min(worldW - p.viewport.w, st.x - p.viewport.w / 2));
       const targetCamY =
-        vp.h >= worldH
-          ? -(vp.h - worldH) / 2
-          : Math.max(0, Math.min(worldH - vp.h, st.y - vp.h / 2));
+        p.viewport.h >= worldH
+          ? -(p.viewport.h - worldH) / 2
+          : Math.max(0, Math.min(worldH - p.viewport.h, st.y - p.viewport.h / 2));
 
       st.camX += (targetCamX - st.camX) * Math.min(1, dt * 10);
       st.camY += (targetCamY - st.camY) * Math.min(1, dt * 10);
 
+      // Render
       const canvas = canvasRef.current;
       const ctx = canvas?.getContext('2d');
       if (canvas && ctx) {
         ctx.imageSmoothingEnabled = false;
-        ctx.fillStyle = '#2A2521';
-        ctx.fillRect(0, 0, vp.w, vp.h);
+        ctx.fillStyle = zone.ambientBg;
+        ctx.fillRect(0, 0, p.viewport.w, p.viewport.h);
 
         const camX = Math.round(st.camX);
         const camY = Math.round(st.camY);
@@ -377,35 +891,67 @@ export function GameWorldCanvas({
 
         const startCol = Math.max(0, Math.floor(camX / TILE_SIZE));
         const endCol = Math.min(
-          MAP_COLS - 1,
-          Math.ceil((camX + vp.w) / TILE_SIZE)
+          zone.cols - 1,
+          Math.ceil((camX + p.viewport.w) / TILE_SIZE)
         );
         const startRow = Math.max(0, Math.floor(camY / TILE_SIZE));
         const endRow = Math.min(
-          MAP_ROWS - 1,
-          Math.ceil((camY + vp.h) / TILE_SIZE)
+          zone.rows - 1,
+          Math.ceil((camY + p.viewport.h) / TILE_SIZE)
         );
 
         for (let ty = startRow; ty <= endRow; ty++) {
           for (let tx = startCol; tx <= endCol; tx++) {
-            const tile = ASHFORD_GRID[ty]?.[tx] ?? 'grass';
+            const tile = zone.grid[ty]?.[tx] ?? 'grass';
             drawTile(ctx, tile, tx * TILE_SIZE, ty * TILE_SIZE, tx, ty);
           }
         }
 
+        for (const portal of zone.portals) {
+          drawPortal(ctx, portal.tx, portal.ty, portal.label, now);
+        }
+
+        // Heavy Smash AoE ring
+        if (st.slashWaveTimer > 0) {
+          ctx.save();
+          ctx.strokeStyle = `rgba(242, 166, 73, ${st.slashWaveTimer * 3.5})`;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(
+            st.x,
+            st.y,
+            56 * (1 - st.slashWaveTimer * 2.2),
+            0,
+            Math.PI * 2
+          );
+          ctx.stroke();
+          ctx.restore();
+        }
+
         type Renderable =
           | { kind: 'entity'; y: number; entity: WorldEntity }
+          | { kind: 'monster'; y: number; monster: ActiveMonster }
           | { kind: 'player'; y: number };
 
         const renderables: Renderable[] = [
-          ...INITIAL_WORLD_ENTITIES.map((entity) => ({
+          ...zone.entities.map((entity) => ({
             kind: 'entity' as const,
             y: entity.ty * TILE_SIZE,
             entity,
           })),
+          ...st.monsters
+            .filter((m) => m.hp > 0)
+            .map((monster) => ({
+              kind: 'monster' as const,
+              y: monster.y,
+              monster,
+            })),
           { kind: 'player' as const, y: st.y },
         ];
         renderables.sort((a, b) => a.y - b.y);
+
+        const swingDur =
+          BASE_SWING_DURATION / p.derivedStats.swingSpeedMultiplier;
 
         for (const item of renderables) {
           if (item.kind === 'entity') {
@@ -416,9 +962,34 @@ export function GameWorldCanvas({
               item.entity.id === nearestId,
               st.hitFlashes.has(item.entity.id)
             );
+          } else if (item.kind === 'monster') {
+            const m = item.monster;
+            drawMonster(
+              ctx,
+              {
+                x: m.x,
+                y: m.y,
+                hp: m.hp,
+                maxHp: m.archetype.maxHp,
+                radius: m.archetype.radius,
+                colorPrimary: m.archetype.colorPrimary,
+                colorSecondary: m.archetype.colorSecondary,
+                name: m.archetype.name,
+                level: m.archetype.level,
+                isBoss: m.archetype.isBoss,
+                windupProgress:
+                  m.windupTimer > 0
+                    ? 1 - m.windupTimer / m.archetype.windupSec
+                    : 0,
+                attackKind: m.archetype.attackKind,
+                attackRange: m.archetype.attackRange,
+                hitFlash: m.hitFlash > 0,
+              },
+              now
+            );
           } else {
             const attackProgress =
-              st.swingTimer > 0 ? 1 - st.swingTimer / SWING_DURATION : 0;
+              st.swingTimer > 0 ? 1 - st.swingTimer / swingDur : 0;
             drawPlayer(
               ctx,
               {
@@ -427,17 +998,21 @@ export function GameWorldCanvas({
                 z: st.z,
                 facing: st.facing,
                 isMoving: st.isMoving,
-                race: curRace,
+                race: p.race,
                 attackProgress,
-                equippedTool: curTool,
+                equippedTool: p.equippedTool,
               },
               now
             );
           }
         }
 
+        for (const proj of st.projectiles) {
+          drawProjectile(ctx, proj.x, proj.y, proj.color, proj.radius);
+        }
+
         for (const fb of st.feedbacks) {
-          ctx.fillStyle = `rgba(244, 239, 230, ${Math.min(1, fb.life * 1.4)})`;
+          ctx.fillStyle = fb.color;
           ctx.font = 'bold 11px monospace';
           ctx.textAlign = 'center';
           ctx.fillText(fb.text, fb.x, fb.y);

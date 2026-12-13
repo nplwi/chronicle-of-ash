@@ -1,7 +1,10 @@
 import { X } from 'lucide-react';
 import { ITEM_TEMPLATES } from '../../core/data/items';
 import {
+  consumeTemplateItems,
   getInventoryWeight,
+  grantSkill,
+  mergeInventoryItem,
   type WorldOutcomeInput,
 } from '../../core/engine/worldActions';
 import type { SaveSlotData, ToolKind } from '../../core/types/saveSlot';
@@ -11,24 +14,44 @@ interface InteractionModalProps {
   entity: WorldEntity | null;
   slot: SaveSlotData;
   equippedTool: ToolKind | null;
+  shopDiscountPct: number;
   onClose: () => void;
   onApplyOutcome: (input: WorldOutcomeInput) => Promise<void>;
   onSellItem: (itemId: string, quantity?: number) => Promise<void>;
+  onUpdateSlot: (updater: (slot: SaveSlotData) => SaveSlotData) => Promise<void>;
 }
+
+const BOOK_STOCK: { key: keyof typeof ITEM_TEMPLATES; basePrice: number }[] = [
+  { key: 'book_blades', basePrice: 24 },
+  { key: 'book_bargain', basePrice: 20 },
+  { key: 'book_flame', basePrice: 36 },
+  { key: 'book_smithing', basePrice: 28 },
+  { key: 'book_heavy_smash', basePrice: 32 },
+  { key: 'book_alchemy', basePrice: 28 },
+  { key: 'book_evasion', basePrice: 26 },
+  { key: 'book_stealth', basePrice: 26 },
+  { key: 'book_iron_stomach', basePrice: 20 },
+  { key: 'book_necromancy', basePrice: 48 },
+];
 
 export function InteractionModal({
   entity,
   slot,
   equippedTool,
+  shopDiscountPct,
   onClose,
   onApplyOutcome,
   onSellItem,
+  onUpdateSlot,
 }: InteractionModalProps) {
   if (!entity) return null;
 
   const { character, inventory } = slot;
   const stamina = character.vitals.stamina;
   const currentWeight = getInventoryWeight(inventory.items);
+
+  const discounted = (base: number) =>
+    Math.max(1, Math.round(base * (1 - shopDiscountPct / 100)));
 
   const runAndClose = async (input: WorldOutcomeInput) => {
     await onApplyOutcome(input);
@@ -39,11 +62,28 @@ export function InteractionModal({
     (item) => (item.sellPrice ?? 0) > 0 && !item.equipSlot
   );
 
-  const starterTools: { key: keyof typeof ITEM_TEMPLATES; price: number }[] = [
-    { key: 'broom', price: 12 },
-    { key: 'rusty_hatchet', price: 18 },
-    { key: 'chipped_pickaxe', price: 20 },
-  ];
+  const merchantStock: { key: keyof typeof ITEM_TEMPLATES; basePrice: number }[] =
+    [
+      { key: 'broom', basePrice: 12 },
+      { key: 'rusty_hatchet', basePrice: 18 },
+      { key: 'chipped_pickaxe', basePrice: 20 },
+      { key: 'rusty_shortsword', basePrice: 28 },
+      { key: 'leather_jerkin', basePrice: 36 },
+    ];
+
+  const countTemplate = (tplId: string) =>
+    inventory.items
+      .filter((i) => i.templateId === tplId)
+      .reduce((s, i) => s + i.quantity, 0);
+
+  const captainQuest = character.trainingQuests?.captain_combat ?? {
+    stage: 0,
+    completed: false,
+  };
+  const smithQuest = character.trainingQuests?.torin_smith ?? {
+    stage: 0,
+    completed: false,
+  };
 
   const handleAlleyRest = () => {
     const stolenGold =
@@ -95,9 +135,9 @@ export function InteractionModal({
           {entity.kind === 'npc' && (
             <>
               <p className="border-l-2 border-[#A67C37] bg-[#EAE2D3]/55 py-2 pr-3 pl-3 italic text-[#1E1B18]">
-                &ldquo;Ash blows thick off the marches today. If you need coin,
-                sweep the drifted gate-roads or haul crates at the east
-                warehouse. The peddler buys ore, timber, and wild herbs.&rdquo;
+                &ldquo;The southern culvert leads to the Sewers (Lv. 1–5), and
+                the eastern road enters the Whispering Woods (Lv. 5–15). Watch
+                for red ground-slams—jump with [SPACE] to clear them.&rdquo;
               </p>
               <button
                 type="button"
@@ -114,6 +154,243 @@ export function InteractionModal({
                 Thank the Watchman
               </button>
             </>
+          )}
+
+          {entity.kind === 'scholar' && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between border-b border-[#C8BFA8] pb-2 text-xs">
+                <span className="text-[#5C5346]">
+                  Haggling Discount:{' '}
+                  <strong className="font-mono text-[#3A5A40]">
+                    {shopDiscountPct}%
+                  </strong>
+                </span>
+                <span className="font-mono font-bold text-[#1E1B18]">
+                  Purse: {inventory.gold}g
+                </span>
+              </div>
+              <p className="text-xs text-[#5C5346]">
+                Buy Skill Books and read them from your Pack ([I]) to learn
+                new abilities. Higher INT reduces study time.
+              </p>
+              <div className="max-h-[300px] space-y-1.5 overflow-y-auto pr-1">
+                {BOOK_STOCK.map(({ key, basePrice }) => {
+                  const tpl = ITEM_TEMPLATES[key];
+                  const price = discounted(basePrice);
+                  const known = Boolean(
+                    tpl.teachesSkillId && character.skills[tpl.teachesSkillId]
+                  );
+                  const tooHeavy =
+                    currentWeight + tpl.weight > inventory.maxWeight;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      disabled={inventory.gold < price || tooHeavy}
+                      onClick={() =>
+                        onApplyOutcome({
+                          goldDelta: -price,
+                          category: 'market',
+                          chronicleText: `Bought "${tpl.name}" from Scholar Veren for ${price}g.`,
+                          addItem: { ...tpl, quantity: 1 },
+                        })
+                      }
+                      className="w-full border border-[#C8BFA8] bg-[#EAE2D3] px-3 py-2 text-left text-xs hover:border-[#A67C37] disabled:opacity-45"
+                    >
+                      <div className="flex justify-between font-semibold">
+                        <span>
+                          {tpl.name}{' '}
+                          {known && (
+                            <span className="ml-1 font-mono text-[10px] text-[#3A5A40]">
+                              (Known)
+                            </span>
+                          )}
+                        </span>
+                        <span className="font-mono">{price}g</span>
+                      </div>
+                      <div className="text-[11px] text-[#5C5346]">
+                        {tpl.description}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {entity.kind === 'trainer_captain' && (
+            <div className="space-y-3">
+              {captainQuest.completed ? (
+                <p className="border-l-2 border-[#3A5A40] bg-[#EAE2D3]/60 p-3 text-xs text-[#1E1B18]">
+                  &ldquo;You&apos;ve proven your mettle, soldier. Keep your
+                  blade sharp out in the marches.&rdquo; (Training Complete)
+                </p>
+              ) : captainQuest.stage === 0 ? (
+                <>
+                  <p className="text-xs text-[#5C5346]">
+                    &ldquo;Want real combat training without paying a scholar?
+                    Head south to the Ashford Sewers &amp; Brush, slay 3
+                    monsters (or bring me 2 Matted Rat Pelts), and I&apos;ll
+                    teach you [Swordsmanship] or [Heavy Smash].&rdquo;
+                  </p>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await onUpdateSlot((s) => ({
+                        ...s,
+                        character: {
+                          ...s.character,
+                          trainingQuests: {
+                            ...(s.character.trainingQuests ?? {}),
+                            captain_combat: { stage: 1, completed: false },
+                          },
+                        },
+                      }));
+                      onClose();
+                    }}
+                    className="w-full border border-[#3A5A40] bg-[#3A5A40] px-4 py-2 text-xs font-semibold uppercase tracking-wider text-[#F4EFE6] hover:bg-[#2F4A34]"
+                  >
+                    Accept Training Quest
+                  </button>
+                </>
+              ) : (
+                <>
+                  <p className="text-xs text-[#5C5346]">
+                    Progress: Monsters Slain ({character.monsterKills ?? 0}/3)
+                    or Rat Pelts ({countTemplate('rat_pelt')}/2)
+                  </p>
+                  <button
+                    type="button"
+                    disabled={
+                      (character.monsterKills ?? 0) < 3 &&
+                      countTemplate('rat_pelt') < 2
+                    }
+                    onClick={async () => {
+                      await onUpdateSlot((s) => {
+                        let next =
+                          countTemplate('rat_pelt') >= 2
+                            ? (consumeTemplateItems(s, 'rat_pelt', 2) ?? s)
+                            : s;
+                        const skillToLearn = next.character.skills.swordsmanship
+                          ? 'heavy_smash'
+                          : 'swordsmanship';
+                        next = grantSkill(
+                          next,
+                          skillToLearn,
+                          `Completed Captain Aldric's training and learned [${skillToLearn === 'swordsmanship' ? 'Swordsmanship' : 'Heavy Smash'}].`
+                        );
+                        return {
+                          ...next,
+                          character: {
+                            ...next.character,
+                            xp: next.character.xp + 40,
+                            trainingQuests: {
+                              ...(next.character.trainingQuests ?? {}),
+                              captain_combat: { stage: 2, completed: true },
+                            },
+                          },
+                        };
+                      });
+                      onClose();
+                    }}
+                    className="w-full border border-[#3A5A40] bg-[#3A5A40] px-4 py-2 text-xs font-semibold uppercase tracking-wider text-[#F4EFE6] hover:bg-[#2F4A34] disabled:opacity-45"
+                  >
+                    Complete Training (Learn Combat Skill + 40 XP)
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+
+          {entity.kind === 'trainer_smith' && (
+            <div className="space-y-3">
+              {smithQuest.completed ? (
+                <p className="border-l-2 border-[#3A5A40] bg-[#EAE2D3]/60 p-3 text-xs text-[#1E1B18]">
+                  &ldquo;That iron sang true on the anvil. Put that shortsword
+                  and smithing lore to good use.&rdquo; (Training Complete)
+                </p>
+              ) : smithQuest.stage === 0 ? (
+                <>
+                  <p className="text-xs text-[#5C5346]">
+                    &ldquo;The forge is cold, traveler. Bring me 3 Bog-Iron Ore
+                    and 2 Timber from the outskirts, and I&apos;ll teach you
+                    [Blacksmithing] and gift you a Rusty Shortsword.&rdquo;
+                  </p>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await onUpdateSlot((s) => ({
+                        ...s,
+                        character: {
+                          ...s.character,
+                          trainingQuests: {
+                            ...(s.character.trainingQuests ?? {}),
+                            torin_smith: { stage: 1, completed: false },
+                          },
+                        },
+                      }));
+                      onClose();
+                    }}
+                    className="w-full border border-[#3A5A40] bg-[#3A5A40] px-4 py-2 text-xs font-semibold uppercase tracking-wider text-[#F4EFE6] hover:bg-[#2F4A34]"
+                  >
+                    Accept Forge Quest
+                  </button>
+                </>
+              ) : (
+                <>
+                  <p className="text-xs text-[#5C5346]">
+                    Materials: Bog-Iron Ore ({countTemplate('bog_iron_ore')}/3)
+                    &middot; Timber ({countTemplate('timber')}/2)
+                  </p>
+                  <button
+                    type="button"
+                    disabled={
+                      countTemplate('bog_iron_ore') < 3 ||
+                      countTemplate('timber') < 2
+                    }
+                    onClick={async () => {
+                      await onUpdateSlot((s) => {
+                        let next = consumeTemplateItems(s, 'bog_iron_ore', 3);
+                        if (!next) return s;
+                        next = consumeTemplateItems(next, 'timber', 2);
+                        if (!next) return s;
+                        next = grantSkill(
+                          next,
+                          'blacksmithing',
+                          'Forged an ingot with Master Torin, learning [Blacksmithing] and receiving a Rusty Shortsword.'
+                        );
+                        return {
+                          ...next,
+                          character: {
+                            ...next.character,
+                            xp: next.character.xp + 35,
+                            trainingQuests: {
+                              ...(next.character.trainingQuests ?? {}),
+                              torin_smith: { stage: 2, completed: true },
+                            },
+                          },
+                          inventory: {
+                            ...next.inventory,
+                            items: mergeInventoryItem(
+                              next.inventory.items,
+                              {
+                                ...ITEM_TEMPLATES.rusty_shortsword,
+                                quantity: 1,
+                              },
+                              next.slotId
+                            ),
+                          },
+                        };
+                      });
+                      onClose();
+                    }}
+                    className="w-full border border-[#3A5A40] bg-[#3A5A40] px-4 py-2 text-xs font-semibold uppercase tracking-wider text-[#F4EFE6] hover:bg-[#2F4A34] disabled:opacity-45"
+                  >
+                    Deliver Materials (Learn Blacksmithing + Shortsword)
+                  </button>
+                </>
+              )}
+            </div>
           )}
 
           {entity.kind === 'job_sweep' && (
@@ -145,7 +422,7 @@ export function InteractionModal({
                       xp: 12,
                     },
                     category: 'labor',
-                    chronicleText: `Swept the Ashford streets for 2 hours, earning ${pay}g and honing agility.`,
+                    chronicleText: `Swept the Ashford streets for 2 hours, earning ${pay}g.`,
                   });
                 }}
                 className="w-full border border-[#3A5A40] bg-[#3A5A40] px-4 py-2.5 text-left text-xs text-[#F4EFE6] hover:bg-[#2F4A34] disabled:opacity-45"
@@ -185,7 +462,7 @@ export function InteractionModal({
                       xp: 15,
                     },
                     category: 'labor',
-                    chronicleText: `Hauled warehouse crates for 3 hours, earning ${pay}g and building strength.`,
+                    chronicleText: `Hauled warehouse crates for 3 hours, earning ${pay}g.`,
                   });
                 }}
                 className="w-full border border-[#3A5A40] bg-[#3A5A40] px-4 py-2.5 text-left text-xs text-[#F4EFE6] hover:bg-[#2F4A34] disabled:opacity-45"
@@ -237,8 +514,8 @@ export function InteractionModal({
           {entity.kind === 'tavern' && (
             <div className="space-y-2.5">
               <p className="text-[#5C5346]">
-                The Cindered Tankard smells of woodsmoke, boiled turnips, and wet
-                wool. Purse:{' '}
+                The Cindered Tankard smells of woodsmoke and boiled turnips.
+                Purse:{' '}
                 <strong className="font-mono text-[#1E1B18]">
                   {inventory.gold}g
                 </strong>
@@ -291,15 +568,15 @@ export function InteractionModal({
                   <button
                     type="button"
                     disabled={
-                      inventory.gold < 4 ||
+                      inventory.gold < discounted(4) ||
                       currentWeight + ITEM_TEMPLATES.stale_bread.weight >
                         inventory.maxWeight
                     }
                     onClick={() =>
                       onApplyOutcome({
-                        goldDelta: -4,
+                        goldDelta: -discounted(4),
                         category: 'market',
-                        chronicleText: 'Bought Stale Bread for 4g.',
+                        chronicleText: `Bought Stale Bread for ${discounted(4)}g.`,
                         addItem: {
                           ...ITEM_TEMPLATES.stale_bread,
                           quantity: 1,
@@ -310,7 +587,7 @@ export function InteractionModal({
                   >
                     <div className="flex justify-between font-semibold">
                       <span>Stale Bread</span>
-                      <span className="font-mono">4g</span>
+                      <span className="font-mono">{discounted(4)}g</span>
                     </div>
                     <div className="font-mono text-[10px] text-[#5C5346]">
                       +35% Satiety
@@ -319,15 +596,15 @@ export function InteractionModal({
                   <button
                     type="button"
                     disabled={
-                      inventory.gold < 12 ||
+                      inventory.gold < discounted(12) ||
                       currentWeight + ITEM_TEMPLATES.tavern_stew.weight >
                         inventory.maxWeight
                     }
                     onClick={() =>
                       onApplyOutcome({
-                        goldDelta: -12,
+                        goldDelta: -discounted(12),
                         category: 'market',
-                        chronicleText: 'Bought Tavern Stew for 12g.',
+                        chronicleText: `Bought Tavern Stew for ${discounted(12)}g.`,
                         addItem: {
                           ...ITEM_TEMPLATES.tavern_stew,
                           quantity: 1,
@@ -338,7 +615,7 @@ export function InteractionModal({
                   >
                     <div className="flex justify-between font-semibold">
                       <span>Tavern Stew</span>
-                      <span className="font-mono">12g</span>
+                      <span className="font-mono">{discounted(12)}g</span>
                     </div>
                     <div className="font-mono text-[10px] text-[#5C5346]">
                       +75% Satiety, +15 HP
@@ -353,22 +630,24 @@ export function InteractionModal({
             <div className="space-y-4">
               <div className="flex items-center justify-between border-b border-[#C8BFA8] pb-2 text-xs">
                 <span className="text-[#5C5346]">
-                  Pack: {currentWeight.toFixed(1)} /{' '}
-                  {inventory.maxWeight.toFixed(1)} st
+                  Discount:{' '}
+                  <strong className="font-mono text-[#3A5A40]">
+                    {shopDiscountPct}%
+                  </strong>
                 </span>
                 <span className="font-mono font-bold text-[#1E1B18]">
                   Purse: {inventory.gold}g
                 </span>
               </div>
 
-              {/* Buy Starter Tools */}
               <div>
                 <h4 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#5C5346]">
-                  Buy Starter Tools
+                  Buy Tools &amp; Gear
                 </h4>
                 <div className="space-y-1.5">
-                  {starterTools.map(({ key, price }) => {
+                  {merchantStock.map(({ key, basePrice }) => {
                     const tpl = ITEM_TEMPLATES[key];
+                    const price = discounted(basePrice);
                     const tooHeavy =
                       currentWeight + tpl.weight > inventory.maxWeight;
                     return (
@@ -399,14 +678,13 @@ export function InteractionModal({
                 </div>
               </div>
 
-              {/* Sell Gathered Resources */}
               <div className="border-t border-[#C8BFA8] pt-3">
                 <h4 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#5C5346]">
-                  Sell Gathered Goods
+                  Sell Gathered Goods &amp; Monster Loot
                 </h4>
                 {sellableItems.length === 0 ? (
                   <p className="text-xs italic text-[#5C5346]">
-                    No ore, timber, herbs, or scraps to sell.
+                    No ore, timber, herbs, or monster drops to sell.
                   </p>
                 ) : (
                   <div className="space-y-1.5">
@@ -504,7 +782,8 @@ export function InteractionModal({
           {entity.kind === 'wilds' && (
             <>
               <p className="text-[#5C5346]">
-                Beyond the weathered mile-marker lies the open Grey Marches.
+                South leads into the Ashford Sewers &amp; Brush (Lv. 1–5). East
+                leads into the Whispering Woods (Lv. 5–15).
               </p>
               <button
                 type="button"

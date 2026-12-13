@@ -258,6 +258,41 @@ export function drawEntity(
     ctx.fillRect(cx + 7, cy - 18, 2, 27);
     ctx.fillStyle = '#B8B4AC';
     ctx.fillRect(cx + 6, cy - 22, 4, 5);
+  } else if (entity.kind === 'scholar') {
+    // Scholar Veren in ink-blue robe + book stack
+    ctx.fillStyle = '#314455';
+    ctx.fillRect(cx - 7, cy - 4, 14, 14);
+    ctx.fillStyle = '#DFB995';
+    ctx.fillRect(cx - 5, cy - 13, 10, 9);
+    ctx.fillStyle = '#EAE2D3';
+    ctx.fillRect(cx - 5, cy - 15, 10, 3);
+    // Book stack beside scholar
+    ctx.fillStyle = '#8B2635';
+    ctx.fillRect(cx + 8, cy + 2, 7, 4);
+    ctx.fillStyle = '#A67C37';
+    ctx.fillRect(cx + 8, cy - 2, 7, 4);
+  } else if (entity.kind === 'trainer_captain') {
+    // Captain Aldric in crimson cloak & steel helm
+    ctx.fillStyle = '#8B2635';
+    ctx.fillRect(cx - 7, cy - 4, 14, 14);
+    ctx.fillStyle = '#DFB995';
+    ctx.fillRect(cx - 5, cy - 13, 10, 9);
+    ctx.fillStyle = '#8C8881';
+    ctx.fillRect(cx - 6, cy - 16, 12, 5);
+    ctx.fillStyle = '#D6D2C9';
+    ctx.fillRect(cx + 8, cy - 10, 2, 14);
+  } else if (entity.kind === 'trainer_smith') {
+    // Master Torin in leather apron & smith hammer
+    ctx.fillStyle = '#6B4C35';
+    ctx.fillRect(cx - 7, cy - 4, 14, 14);
+    ctx.fillStyle = '#DFB995';
+    ctx.fillRect(cx - 5, cy - 13, 10, 9);
+    ctx.fillStyle = '#3B322A';
+    ctx.fillRect(cx - 5, cy - 15, 10, 4);
+    ctx.fillStyle = '#57534C';
+    ctx.fillRect(cx + 7, cy - 8, 5, 4);
+    ctx.fillStyle = '#5E422E';
+    ctx.fillRect(cx + 9, cy - 4, 2, 10);
   }
 
   if (isHighlighted) {
@@ -301,6 +336,21 @@ function drawToolSprite(
     ctx.fillRect(x + 9, y - 4, 6, 8);
     ctx.fillStyle = '#8A6548';
     ctx.fillRect(x + 8, y - 4, 2, 8);
+  } else if (tool === 'sword') {
+    ctx.fillStyle = '#A67C37';
+    ctx.fillRect(x + 3, y - 3, 2, 6);
+    ctx.fillStyle = '#D6D2C9';
+    ctx.fillRect(x + 5, y - 1.5, 12, 3);
+  } else if (tool === 'axe') {
+    ctx.fillStyle = '#5E422E';
+    ctx.fillRect(x, y - 1.5, 14, 3);
+    ctx.fillStyle = '#B8B4AC';
+    ctx.fillRect(x + 10, y - 6, 5, 12);
+  } else if (tool === 'staff') {
+    ctx.fillStyle = '#4A321F';
+    ctx.fillRect(x - 2, y - 1.5, 16, 3);
+    ctx.fillStyle = '#D96B27';
+    ctx.fillRect(x + 13, y - 3, 4, 6);
   }
 }
 
@@ -405,4 +455,145 @@ export function drawPlayer(
     ctx.stroke();
     ctx.restore();
   }
+}
+
+export interface MonsterRenderState {
+  x: number;
+  y: number;
+  hp: number;
+  maxHp: number;
+  radius: number;
+  colorPrimary: string;
+  colorSecondary: string;
+  name: string;
+  level: number;
+  isBoss?: boolean;
+  windupProgress: number; // 0..1 when telegraphing attack
+  attackKind: 'melee' | 'projectile' | 'slam';
+  attackRange: number;
+  hitFlash: boolean;
+}
+
+export function drawPortal(
+  ctx: CanvasRenderingContext2D,
+  tx: number,
+  ty: number,
+  label: string,
+  timeMs: number
+) {
+  const cx = Math.round(tx * TILE_SIZE);
+  const cy = Math.round(ty * TILE_SIZE);
+  const pulse = 0.65 + 0.35 * Math.sin(timeMs / 260);
+
+  ctx.save();
+  ctx.strokeStyle = `rgba(166, 124, 55, ${pulse})`;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, 13, 8, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.fillStyle = `rgba(139, 38, 53, ${0.35 * pulse})`;
+  ctx.fill();
+
+  ctx.fillStyle = '#F4EFE6';
+  ctx.font = 'bold 9px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText(label, cx, cy - 13);
+  ctx.restore();
+}
+
+export function drawMonster(
+  ctx: CanvasRenderingContext2D,
+  m: MonsterRenderState,
+  timeMs: number
+) {
+  const gx = Math.round(m.x);
+  const gy = Math.round(m.y);
+  const r = m.radius;
+
+  // Telegraph ring for slam or melee windup
+  if (m.windupProgress > 0) {
+    ctx.save();
+    if (m.attackKind === 'slam') {
+      ctx.strokeStyle = 'rgba(139, 38, 53, 0.9)';
+      ctx.fillStyle = `rgba(139, 38, 53, ${0.15 + m.windupProgress * 0.25})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(gx, gy, m.attackRange, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Inner expanding ring
+      ctx.strokeStyle = 'rgba(242, 166, 73, 0.9)';
+      ctx.beginPath();
+      ctx.arc(gx, gy, m.attackRange * m.windupProgress, 0, Math.PI * 2);
+      ctx.stroke();
+    } else {
+      ctx.strokeStyle = 'rgba(242, 166, 73, 0.85)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(gx, gy, r + 5, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Shadow
+  ctx.fillStyle = 'rgba(20, 18, 16, 0.4)';
+  ctx.beginPath();
+  ctx.ellipse(gx, gy + r - 1, r, r * 0.45, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  const bob = Math.sin(timeMs / 160 + gx) * 1.5;
+  const bodyY = Math.round(gy - r * 0.5 + bob);
+
+  // Body
+  ctx.fillStyle = m.hitFlash ? '#F4EFE6' : m.colorPrimary;
+  ctx.fillRect(gx - r, bodyY - r * 0.7, r * 2, r * 1.6);
+  ctx.fillStyle = m.hitFlash ? '#F4EFE6' : m.colorSecondary;
+  ctx.fillRect(gx - r + 3, bodyY - r * 0.5, r * 2 - 6, 4);
+
+  // Boss horns
+  if (m.isBoss) {
+    ctx.fillStyle = '#1E1B18';
+    ctx.fillRect(gx - r - 2, bodyY - r - 5, 5, 8);
+    ctx.fillRect(gx + r - 3, bodyY - r - 5, 5, 8);
+  }
+
+  // Eyes
+  ctx.fillStyle = m.windupProgress > 0 ? '#F2A649' : '#EAE2D3';
+  ctx.fillRect(gx - 4, bodyY - 2, 3, 3);
+  ctx.fillRect(gx + 2, bodyY - 2, 3, 3);
+
+  // HP Bar
+  const barW = Math.max(24, r * 2.2);
+  const barX = gx - barW / 2;
+  const barY = bodyY - r - 10;
+  ctx.fillStyle = '#1E1B18';
+  ctx.fillRect(barX - 1, barY - 1, barW + 2, 5);
+  ctx.fillStyle = '#8B2635';
+  ctx.fillRect(barX, barY, Math.round((m.hp / m.maxHp) * barW), 3);
+
+  // Name/Level tag
+  ctx.fillStyle = m.isBoss ? '#F2A649' : '#F4EFE6';
+  ctx.font = 'bold 9px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText(`Lv.${m.level} ${m.name}`, gx, barY - 3);
+}
+
+export function drawProjectile(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  color: string,
+  radius = 4
+) {
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(Math.round(x), Math.round(y), radius, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#F4EFE6';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.restore();
 }

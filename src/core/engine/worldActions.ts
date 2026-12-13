@@ -1,4 +1,6 @@
+import type { ItemTemplate } from '../data/items';
 import type { LocationAction } from '../data/locations';
+import { SKILL_BY_ID } from '../data/skills';
 import type {
   ChronicleCategory,
   ChronicleEntry,
@@ -50,6 +52,7 @@ const LABOR_TITLES: Record<LaborKind, { threshold: number; title: string }> = {
 export interface WorldOutcomeInput {
   hoursCost?: number;
   staminaDelta?: number;
+  mpDelta?: number;
   hungerDelta?: number;
   hpDelta?: number;
   goldDelta?: number;
@@ -77,7 +80,7 @@ function advanceClock(
   return { day: nextDay, hour: nextHour, weather: nextW };
 }
 
-function mergeInventoryItem(
+export function mergeInventoryItem(
   items: InventoryItem[],
   addition: Omit<InventoryItem, 'id'>,
   slotId: number
@@ -117,12 +120,8 @@ export function applyWorldOutcome(
   let skillPoints = slot.character.skillPoints;
   let maxHp = slot.character.vitals.maxHp;
   let maxMp = slot.character.vitals.maxMp;
-  let hp = clamp(
-    slot.character.vitals.hp + (input.hpDelta ?? 0),
-    0,
-    maxHp
-  );
-  let mp = slot.character.vitals.mp;
+  let hp = clamp(slot.character.vitals.hp + (input.hpDelta ?? 0), 0, maxHp);
+  let mp = clamp(slot.character.vitals.mp + (input.mpDelta ?? 0), 0, maxMp);
   let stamina = clamp(
     slot.character.vitals.stamina + (input.staminaDelta ?? 0),
     0,
@@ -134,7 +133,6 @@ export function applyWorldOutcome(
 
   const extraChronicles: ChronicleEntry[] = [];
 
-  // Starvation penalty when hunger hits 0 during time-passing actions
   if (
     hunger === 0 &&
     hoursCost > 0 &&
@@ -151,7 +149,6 @@ export function applyWorldOutcome(
     });
   }
 
-  // Weight check for added items
   let nextItems = slot.inventory.items;
   let finalChronicleText = input.chronicleText;
   if (input.addItem) {
@@ -168,7 +165,6 @@ export function applyWorldOutcome(
     }
   }
 
-  // Train stats (small chance or deterministic every 2 labor actions via skill/stat)
   const nextStats = { ...slot.character.stats };
   if (input.trainStats && input.trainStats.length > 0) {
     const statToTrain =
@@ -188,7 +184,6 @@ export function applyWorldOutcome(
     }
   }
 
-  // Skill XP
   const nextSkills = { ...slot.character.skills };
   if (input.skillGrant) {
     const existing = nextSkills[input.skillGrant.id] ?? {
@@ -199,7 +194,7 @@ export function applyWorldOutcome(
     };
     let sXp = existing.xp + input.skillGrant.xp;
     let sLvl = existing.level;
-    while (sXp >= sLvl * 25) {
+    while (sXp >= sLvl * 25 && sLvl < 100) {
       sXp -= sLvl * 25;
       sLvl += 1;
     }
@@ -210,7 +205,6 @@ export function applyWorldOutcome(
     };
   }
 
-  // Labor counts & Dynamic Titles
   const nextLaborCounts = { ...(slot.character.laborCounts ?? {}) };
   let nextTitles = [...slot.character.titles];
   let nextActiveTitle = slot.character.activeTitle;
@@ -235,7 +229,6 @@ export function applyWorldOutcome(
     }
   }
 
-  // Level up
   while (xp >= xpToNextLevel(level)) {
     xp -= xpToNextLevel(level);
     level += 1;
@@ -321,8 +314,10 @@ export function allocateStatPoint(
     ...slot.character.stats,
     [statKey]: slot.character.stats[statKey] + 1,
   };
-  const bonusHp = statKey === 'vit' ? 5 : 0;
-  const bonusMp = statKey === 'int' ? 3 : 0;
+  const bonusHp = statKey === 'vit' ? 8 : 0;
+  const bonusMp = statKey === 'int' ? 6 : 0;
+  const bonusSta = statKey === 'agi' || statKey === 'dex' ? 4 : 0;
+  const bonusWeight = statKey === 'str' ? 2 : 0;
 
   return {
     ...slot,
@@ -337,8 +332,97 @@ export function allocateStatPoint(
         hp: slot.character.vitals.hp + bonusHp,
         maxMp: slot.character.vitals.maxMp + bonusMp,
         mp: slot.character.vitals.mp + bonusMp,
+        maxStamina: slot.character.vitals.maxStamina + bonusSta,
+        stamina: slot.character.vitals.stamina + bonusSta,
       },
     },
+    inventory: {
+      ...slot.inventory,
+      maxWeight: slot.inventory.maxWeight + bonusWeight,
+    },
+  };
+}
+
+export function upgradeSkillPoint(
+  slot: SaveSlotData,
+  skillId: string
+): SaveSlotData {
+  const existing = slot.character.skills[skillId];
+  const def = SKILL_BY_ID[skillId];
+  if (!existing || !def || slot.character.skillPoints <= 0) return slot;
+  if (existing.level >= def.maxLevel) return slot;
+
+  const nextLevel = existing.level + 1;
+  const bonusSta = skillId === 'endurance' ? 2 : 0;
+
+  return {
+    ...slot,
+    updatedAt: new Date().toISOString(),
+    character: {
+      ...slot.character,
+      skillPoints: slot.character.skillPoints - 1,
+      skills: {
+        ...slot.character.skills,
+        [skillId]: {
+          ...existing,
+          level: nextLevel,
+        },
+      },
+      vitals: {
+        ...slot.character.vitals,
+        maxStamina: slot.character.vitals.maxStamina + bonusSta,
+        stamina: slot.character.vitals.stamina + bonusSta,
+      },
+    },
+  };
+}
+
+export function grantSkill(
+  slot: SaveSlotData,
+  skillId: string,
+  sourceText?: string
+): SaveSlotData {
+  const def = SKILL_BY_ID[skillId];
+  if (!def) return slot;
+
+  const alreadyKnown = Boolean(slot.character.skills[skillId]);
+  if (alreadyKnown) return slot;
+
+  const nextHotbar = [...(slot.character.hotbar ?? [null, null, null, null])];
+  if (def.kind === 'active') {
+    const entry = `skill:${def.id}`;
+    if (!nextHotbar.includes(entry)) {
+      const emptyIdx = nextHotbar.findIndex((s) => s === null);
+      if (emptyIdx >= 0) nextHotbar[emptyIdx] = entry;
+    }
+  }
+
+  const entry: ChronicleEntry = {
+    id: `chronicle-${slot.slotId}-learn-${skillId}-${Date.now()}`,
+    day: slot.worldState.day,
+    hour: slot.worldState.hour,
+    locationId: slot.worldState.currentLocationId,
+    category: 'milestone',
+    text: sourceText ?? `Learned the skill [${def.name}].`,
+  };
+
+  return {
+    ...slot,
+    updatedAt: new Date().toISOString(),
+    character: {
+      ...slot.character,
+      hotbar: nextHotbar,
+      skills: {
+        ...slot.character.skills,
+        [skillId]: {
+          id: def.id,
+          name: def.name,
+          level: 1,
+          xp: 0,
+        },
+      },
+    },
+    chronicles: [entry, ...slot.chronicles].slice(0, 100),
   };
 }
 
@@ -400,24 +484,84 @@ export function useInventoryItem(
   itemId: string
 ): SaveSlotData {
   const item = slot.inventory.items.find((i) => i.id === itemId);
-  if (!item || item.category !== 'consumable') return slot;
+  if (!item) return slot;
+
+  // Skill Book reading
+  if (item.category === 'book' && item.teachesSkillId) {
+    const def = SKILL_BY_ID[item.teachesSkillId];
+    if (!def) return slot;
+    if (slot.character.skills[item.teachesSkillId]) {
+      const entry: ChronicleEntry = {
+        id: `chronicle-${slot.slotId}-book-known-${Date.now()}`,
+        day: slot.worldState.day,
+        hour: slot.worldState.hour,
+        locationId: slot.worldState.currentLocationId,
+        category: 'milestone',
+        text: `Already mastered the basics of [${def.name}].`,
+      };
+      return {
+        ...slot,
+        chronicles: [entry, ...slot.chronicles].slice(0, 100),
+      };
+    }
+
+    const baseHours = item.studyHours ?? 4;
+    const studyHours = Math.max(
+      1,
+      baseHours - Math.floor(slot.character.stats.int / 5)
+    );
+    const clock = advanceClock(
+      slot.worldState.day,
+      slot.worldState.hour,
+      slot.worldState.weather,
+      studyHours
+    );
+
+    const nextItems = slot.inventory.items
+      .map((i) => (i.id === itemId ? { ...i, quantity: i.quantity - 1 } : i))
+      .filter((i) => i.quantity > 0);
+
+    const learned = grantSkill(
+      {
+        ...slot,
+        worldState: {
+          ...slot.worldState,
+          day: clock.day,
+          hour: clock.hour,
+          weather: clock.weather,
+        },
+        inventory: {
+          ...slot.inventory,
+          items: nextItems,
+        },
+      },
+      item.teachesSkillId,
+      `Studied "${item.name}" for ${studyHours}h and learned [${def.name}].`
+    );
+    return learned;
+  }
+
+  if (item.category !== 'consumable') return slot;
+
+  const alchemyLvl = slot.character.skills.alchemy?.level ?? 0;
+  const stomachLvl = slot.character.skills.iron_stomach?.level ?? 0;
+  const hpBonus = Math.round((item.restoreHp ?? 0) * (1 + alchemyLvl * 0.02));
+  const hungerBonus = Math.round(
+    (item.restoreHunger ?? 0) * (1 + stomachLvl * 0.005)
+  );
 
   const nextItems = slot.inventory.items
     .map((i) => (i.id === itemId ? { ...i, quantity: i.quantity - 1 } : i))
     .filter((i) => i.quantity > 0);
 
   const hp = clamp(
-    slot.character.vitals.hp + (item.restoreHp ?? 0),
+    slot.character.vitals.hp + hpBonus,
     0,
     slot.character.vitals.maxHp
   );
   const hunger = isStarvationImmune(slot.character.race)
     ? 100
-    : clamp(
-        slot.character.vitals.hunger + (item.restoreHunger ?? 0),
-        0,
-        100
-      );
+    : clamp(slot.character.vitals.hunger + hungerBonus, 0, 100);
 
   const entry: ChronicleEntry = {
     id: `chronicle-${slot.slotId}-use-${Date.now()}`,
@@ -519,6 +663,121 @@ export function sellInventoryItem(
       equipped: nextEquipped,
     },
     chronicles: [entry, ...slot.chronicles].slice(0, 100),
+  };
+}
+
+export function applyCombatVictory(
+  slot: SaveSlotData,
+  payload: {
+    monsterName: string;
+    xp: number;
+    gold: number;
+    drops: ItemTemplate[];
+    isBoss?: boolean;
+  }
+): SaveSlotData {
+  let current = slot;
+  const dropNames: string[] = [];
+  for (const tpl of payload.drops) {
+    const w = getInventoryWeight(current.inventory.items);
+    if (w + tpl.weight <= current.inventory.maxWeight) {
+      current = {
+        ...current,
+        inventory: {
+          ...current.inventory,
+          items: mergeInventoryItem(
+            current.inventory.items,
+            { ...tpl, quantity: 1 },
+            current.slotId
+          ),
+        },
+      };
+      dropNames.push(tpl.name);
+    }
+  }
+
+  const dropsText =
+    dropNames.length > 0 ? ` Looted: ${dropNames.join(', ')}.` : '';
+  const updated = applyWorldOutcome(
+    {
+      ...current,
+      character: {
+        ...current.character,
+        monsterKills: (current.character.monsterKills ?? 0) + 1,
+      },
+    },
+    {
+      xpDelta: payload.xp,
+      goldDelta: payload.gold,
+      renownDelta: payload.isBoss ? 10 : 1,
+      category: 'combat',
+      chronicleText: `Slain ${payload.monsterName} (+${payload.xp} XP, +${payload.gold}g).${dropsText}`,
+    }
+  );
+  return updated;
+}
+
+export function applyPlayerDefeat(slot: SaveSlotData): SaveSlotData {
+  const lostGold = Math.min(slot.inventory.gold, Math.ceil(slot.inventory.gold * 0.2));
+  const recoveredHp = Math.max(10, Math.round(slot.character.vitals.maxHp * 0.25));
+  const entry: ChronicleEntry = {
+    id: `chronicle-${slot.slotId}-ko-${Date.now()}`,
+    day: slot.worldState.day,
+    hour: slot.worldState.hour,
+    locationId: 'ashford_outskirts',
+    category: 'combat',
+    text: `${slot.character.name} fell in battle and was dragged back to Ashford Outskirts (${lostGold}g lost).`,
+  };
+
+  return {
+    ...slot,
+    updatedAt: new Date().toISOString(),
+    worldState: {
+      ...slot.worldState,
+      currentLocationId: 'ashford_outskirts',
+    },
+    character: {
+      ...slot.character,
+      vitals: {
+        ...slot.character.vitals,
+        hp: recoveredHp,
+        stamina: slot.character.vitals.maxStamina,
+      },
+    },
+    inventory: {
+      ...slot.inventory,
+      gold: Math.max(0, slot.inventory.gold - lostGold),
+    },
+    chronicles: [entry, ...slot.chronicles].slice(0, 100),
+  };
+}
+
+export function consumeTemplateItems(
+  slot: SaveSlotData,
+  templateId: string,
+  count: number
+): SaveSlotData | null {
+  const total = slot.inventory.items
+    .filter((i) => i.templateId === templateId)
+    .reduce((s, i) => s + i.quantity, 0);
+  if (total < count) return null;
+
+  let remaining = count;
+  const nextItems = slot.inventory.items
+    .map((item) => {
+      if (item.templateId !== templateId || remaining <= 0) return item;
+      const take = Math.min(item.quantity, remaining);
+      remaining -= take;
+      return { ...item, quantity: item.quantity - take };
+    })
+    .filter((item) => item.quantity > 0);
+
+  return {
+    ...slot,
+    inventory: {
+      ...slot.inventory,
+      items: nextItems,
+    },
   };
 }
 

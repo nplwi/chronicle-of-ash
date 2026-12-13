@@ -42,6 +42,11 @@ export interface ReputationState {
 
 export type LaborKind = 'sweep' | 'haul' | 'mine' | 'forage';
 
+export interface TrainingQuestProgress {
+  stage: number;
+  completed: boolean;
+}
+
 export interface CharacterState {
   name: string;
   race: RaceId;
@@ -56,6 +61,9 @@ export interface CharacterState {
   activeTitle: string | null;
   reputation: ReputationState;
   laborCounts?: Partial<Record<LaborKind, number>>;
+  trainingQuests?: Record<string, TrainingQuestProgress>;
+  monsterKills?: number;
+  hotbar?: (string | null)[];
 }
 
 export type EquipmentSlot =
@@ -75,9 +83,10 @@ export type ItemCategory =
   | 'tool'
   | 'consumable'
   | 'material'
+  | 'book'
   | 'misc';
 
-export type ToolKind = 'hatchet' | 'pickaxe' | 'broom';
+export type ToolKind = 'hatchet' | 'pickaxe' | 'broom' | 'sword' | 'axe' | 'staff';
 
 export interface InventoryItem {
   id: string;
@@ -88,6 +97,10 @@ export interface InventoryItem {
   weight: number;
   equipSlot?: EquipmentSlot;
   toolKind?: ToolKind;
+  attackDamage?: number;
+  defense?: number;
+  teachesSkillId?: string;
+  studyHours?: number;
   sellPrice?: number;
   restoreHunger?: number;
   restoreHp?: number;

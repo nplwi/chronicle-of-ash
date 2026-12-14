@@ -1,4 +1,4 @@
-import type { EnchantmentKind, SaveSlotData } from '../types/saveSlot';
+import type { EnchantmentKind, SaveSlotData, StatKey } from '../types/saveSlot';
 
 export type BodyArmorTier = 'none' | 'cloth' | 'leather' | 'iron';
 
@@ -11,6 +11,9 @@ export interface DerivedStats {
   shopDiscountPct: number;
   equippedWeight: number;
   strWeightThreshold: number;
+  effectiveMaxWeight: number;
+  bonusHp: number;
+  bonusMp: number;
   isOverburdened: boolean;
   moveSpeedMultiplier: number;
   swingSpeedMultiplier: number;
@@ -37,6 +40,21 @@ export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
   let enchantLifesteal = 0;
   let enchantDmgBonus = 0;
 
+  let gearMagicDmg = 0;
+  let gearCritPct = 0;
+  let gearSpeedPct = 0;
+  let bonusHp = 0;
+  let bonusMp = 0;
+  let bonusMaxWeight = 0;
+  const bonusStats: Record<StatKey, number> = {
+    str: 0,
+    agi: 0,
+    vit: 0,
+    int: 0,
+    dex: 0,
+    cha: 0,
+  };
+
   for (const [eqSlot, itemId] of Object.entries(equipped)) {
     if (!itemId) continue;
     const item = itemById.get(itemId);
@@ -48,6 +66,18 @@ export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
         : 1;
     weaponDamage += (item.attackDamage ?? 0) * durRatio;
     armorDefense += (item.defense ?? 0) * durRatio;
+    gearMagicDmg += item.bonusMagicDmg ?? 0;
+    gearCritPct += item.bonusCritPct ?? 0;
+    gearSpeedPct += item.bonusSpeedPct ?? 0;
+    bonusHp += item.bonusHp ?? 0;
+    bonusMp += item.bonusMp ?? 0;
+    bonusMaxWeight += item.bonusMaxWeight ?? 0;
+
+    if (item.bonusStats) {
+      for (const [k, v] of Object.entries(item.bonusStats)) {
+        if (v) bonusStats[k as StatKey] += v;
+      }
+    }
 
     if (eqSlot === 'mainHand' && item.enchantment) {
       weaponEnchantment = item.enchantment;
@@ -60,10 +90,19 @@ export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
     }
   }
 
+  const effStr = stats.str + bonusStats.str;
+  const effAgi = stats.agi + bonusStats.agi;
+  const effVit = stats.vit + bonusStats.vit;
+  const effInt = stats.int + bonusStats.int;
+  const effDex = stats.dex + bonusStats.dex;
+  const effCha = stats.cha + bonusStats.cha;
+
   const bodyItem = equipped.body ? itemById.get(equipped.body) : undefined;
   const bodyArmorTier: BodyArmorTier = !bodyItem
     ? 'none'
-    : bodyItem.templateId.includes('iron')
+    : bodyItem.templateId.includes('iron') ||
+        bodyItem.templateId.includes('chainmail') ||
+        bodyItem.templateId.includes('abyssal')
       ? 'iron'
       : bodyItem.templateId.includes('leather')
         ? 'leather'
@@ -83,11 +122,11 @@ export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
   const weaponEfficiency = 1 + Math.floor(smithLvl / 10) * 0.1;
   let meleeDamage =
     3 +
-    stats.str * 1.4 +
+    effStr * 1.4 +
     weaponDamage * weaponEfficiency +
     swordLvl * 1.5 +
     enchantDmgBonus;
-  let magicDamage = 6 + stats.int * 2.0;
+  let magicDamage = 6 + effInt * 2.0 + gearMagicDmg;
 
   if (race === 'elf') magicDamage *= 1.15;
   if (race === 'minotaur') meleeDamage *= 1.15;
@@ -100,12 +139,13 @@ export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
   }
 
   const critChancePct = Math.min(
-    65,
+    75,
     Math.round(
       (5 +
-        stats.dex * 0.8 +
-        stats.agi * 0.3 +
+        effDex * 0.8 +
+        effAgi * 0.3 +
         swordLvl * 0.3 +
+        gearCritPct +
         (race === 'goblin' ? 8 : 0)) *
         10
     ) / 10
@@ -114,22 +154,22 @@ export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
   const racialArmor =
     race === 'golem' ? 14 : race === 'minotaur' ? 5 : 0;
   const defense = Math.round(
-    stats.vit * 0.5 + armorDefense + shieldLvl * 0.5 + racialArmor
+    effVit * 0.5 + armorDefense + shieldLvl * 0.5 + racialArmor
   );
 
   const dodgeChancePct = Math.min(
-    55,
-    Math.round((stats.agi * 0.5 + evasionLvl * 0.4) * 10) / 10
+    60,
+    Math.round((effAgi * 0.5 + evasionLvl * 0.4) * 10) / 10
   );
   const shopDiscountPct = Math.min(
-    35,
-    Math.round((stats.cha * 0.8 + haggleLvl * 0.5) * 10) / 10
+    40,
+    Math.round((effCha * 0.8 + haggleLvl * 0.5) * 10) / 10
   );
 
-  const strWeightThreshold = Math.round((8 + stats.str * 2.5) * 10) / 10;
+  const strWeightThreshold = Math.round((8 + effStr * 2.5) * 10) / 10;
   const isOverburdened = equippedWeight > strWeightThreshold;
 
-  let moveSpeedMultiplier = isOverburdened ? 0.62 : 1;
+  let moveSpeedMultiplier = (isOverburdened ? 0.62 : 1) * (1 + gearSpeedPct / 100);
   if (race === 'dwarf') moveSpeedMultiplier *= 0.88;
   if (isVampireNight) moveSpeedMultiplier *= 1.15;
 
@@ -152,6 +192,9 @@ export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
     shopDiscountPct,
     equippedWeight,
     strWeightThreshold,
+    effectiveMaxWeight: slot.inventory.maxWeight + bonusMaxWeight,
+    bonusHp,
+    bonusMp,
     isOverburdened,
     moveSpeedMultiplier,
     swingSpeedMultiplier,

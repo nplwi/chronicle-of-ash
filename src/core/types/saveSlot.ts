@@ -111,6 +111,14 @@ export interface InventoryItem {
   toolKind?: ToolKind;
   attackDamage?: number;
   defense?: number;
+  tier?: 1 | 2 | 3 | 4;
+  bonusHp?: number;
+  bonusMp?: number;
+  bonusMaxWeight?: number;
+  bonusStats?: Partial<Record<StatKey, number>>;
+  bonusSpeedPct?: number;
+  bonusCritPct?: number;
+  bonusMagicDmg?: number;
   isTwoHanded?: boolean;
   quality?: ItemQuality;
   enchantment?: EnchantmentKind;

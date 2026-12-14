@@ -2,46 +2,184 @@
 
 @theme {
   --font-display: "Cinzel", Georgia, "Times New Roman", serif;
+  --font-fell: "IM Fell English", "Crimson Pro", Georgia, serif;
   --font-serif: "Crimson Pro", Georgia, "Times New Roman", serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
+  --color-oak: #1E1915;
+  --color-oak-light: #2A221C;
+  --color-leather: #3B261B;
+  --color-leather-dark: #281911;
   --color-parchment: #F4EFE6;
   --color-parchment-deep: #EAE2D3;
-  --color-parchment-hover: #E2D8C5;
+  --color-parchment-aged: #DFD4BE;
   --color-ink: #1E1B18;
   --color-ink-muted: #5C5346;
-  --color-border-ledger: #C8BFA8;
+  --color-border-ledger: #B8AC92;
   --color-crimson: #8B2635;
   --color-brass: #A67C37;
+  --color-brass-bright: #C99E4C;
   --color-moss: #3A5A40;
 }
 
 @layer base {
   body {
     font-family: var(--font-serif);
-    background-color: var(--color-parchment);
+    background-color: var(--color-oak);
     color: var(--color-ink);
-    background-image:
-      radial-gradient(circle at 20% 15%, rgba(166, 124, 55, 0.05), transparent 45%),
-      radial-gradient(circle at 85% 80%, rgba(139, 38, 53, 0.04), transparent 50%);
+  }
+
+  .font-mono {
+    font-variant-numeric: tabular-nums;
   }
 }
 
-/* Tactile ledger scrollbar */
+/* Dark Oak Desk Surface */
+.oak-desk {
+  background-color: #1E1915;
+  background-image:
+    radial-gradient(ellipse at 50% 25%, rgba(166, 124, 55, 0.11), transparent 62%),
+    repeating-linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.012) 0px,
+      rgba(255, 255, 255, 0.012) 2px,
+      rgba(0, 0, 0, 0.04) 2px,
+      rgba(0, 0, 0, 0.04) 9px
+    );
+}
+
+/* Tactile Parchment Surface with subtle grain & deckled inner shadow */
+.parchment-surface {
+  background-color: #F2EBE0;
+  background-image:
+    radial-gradient(circle at 18% 12%, rgba(255, 252, 245, 0.55), transparent 48%),
+    radial-gradient(circle at 82% 88%, rgba(166, 124, 55, 0.08), transparent 55%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)' opacity='0.04'/%3E%3C/svg%3E");
+  box-shadow:
+    inset 0 0 24px rgba(122, 92, 52, 0.14),
+    0 10px 30px rgba(15, 11, 8, 0.45);
+}
+
+/* Weathered Leather Binding */
+.leather-binding {
+  background: linear-gradient(135deg, #432B1E 0%, #2B1B12 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(201, 158, 76, 0.22),
+    inset 0 -2px 6px rgba(0, 0, 0, 0.55),
+    0 6px 18px rgba(0, 0, 0, 0.5);
+}
+
+/* Ornate Brass Bezel / Plaque */
+.brass-bezel {
+  border: 1px solid #9B7432;
+  box-shadow:
+    inset 0 1px 0 rgba(244, 239, 230, 0.45),
+    inset 0 -1px 0 rgba(64, 44, 15, 0.35),
+    0 4px 14px rgba(15, 11, 8, 0.38);
+}
+
+/* Recessed Wood/Leather Inventory Socket */
+.recessed-socket {
+  background: linear-gradient(180deg, #211812 0%, #2C211A 100%);
+  box-shadow:
+    inset 0 2px 5px rgba(0, 0, 0, 0.72),
+    inset 0 -1px 0 rgba(166, 124, 55, 0.18);
+}
+
+/* Recessed Vial Track */
+.vial-track {
+  background: #1B1612;
+  border: 1px solid #7A5C29;
+  box-shadow:
+    inset 0 2px 4px rgba(0, 0, 0, 0.75),
+    0 1px 0 rgba(244, 239, 230, 0.35);
+}
+
+/* Heavy Iron-Rimmed Tactile Keycap */
+.keycap-iron {
+  background: linear-gradient(180deg, #3B332C 0%, #241F1B 100%);
+  border: 1px solid #7C6E5B;
+  box-shadow:
+    inset 0 1px 0 rgba(244, 239, 230, 0.18),
+    0 2px 0 #120F0D,
+    0 4px 8px rgba(0, 0, 0, 0.45);
+  transition: transform 0.08s ease, box-shadow 0.08s ease, border-color 0.12s ease;
+}
+
+.keycap-iron:hover {
+  border-color: #C99E4C;
+}
+
+.keycap-iron:active {
+  transform: translateY(1px);
+  box-shadow:
+    inset 0 1px 0 rgba(244, 239, 230, 0.12),
+    0 1px 0 #120F0D;
+}
+
+/* Crimson Wax Seal */
+.wax-seal {
+  background: radial-gradient(circle at 35% 30%, #A83244 0%, #7B1E2B 68%, #54121B 100%);
+  box-shadow:
+    inset 0 2px 3px rgba(255, 200, 200, 0.25),
+    inset 0 -2px 4px rgba(30, 5, 8, 0.55),
+    0 3px 6px rgba(15, 10, 8, 0.45);
+}
+
+/* Hand-drawn Ink Divider */
+.ink-divider {
+  height: 1px;
+  background: linear-gradient(90deg, transparent 0%, #9E8F74 18%, #6E604A 50%, #9E8F74 82%, transparent 100%);
+}
+
+/* Dropped Capital Letter for Milestone Chronicle Entries */
+.drop-cap::first-letter {
+  float: left;
+  font-family: var(--font-display);
+  font-size: 2.15rem;
+  line-height: 0.85;
+  padding-right: 0.35rem;
+  padding-top: 0.15rem;
+  color: #8B2635;
+  font-weight: 700;
+}
+
+/* Smooth Ink Fade Transition */
+@keyframes inkFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.ink-fade-in {
+  animation: inkFadeIn 0.16s ease-out forwards;
+}
+
+/* Custom Parchment Scrollbars */
+.parchment-scroll::-webkit-scrollbar,
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 7px;
+  height: 7px;
 }
 
+.parchment-scroll::-webkit-scrollbar-track,
 ::-webkit-scrollbar-track {
-  background: #EAE2D3;
+  background: #DFD4BE;
+  border-left: 1px solid #C8BFA8;
 }
 
+.parchment-scroll::-webkit-scrollbar-thumb,
 ::-webkit-scrollbar-thumb {
-  background: #C8BFA8;
-  border-radius: 2px;
+  background: linear-gradient(180deg, #A67C37 0%, #7C5B25 100%);
+  border: 1px solid #594018;
 }
 
+.parchment-scroll::-webkit-scrollbar-thumb:hover,
 ::-webkit-scrollbar-thumb:hover {
-  background: #A67C37;
+  background: #8B2635;
 }

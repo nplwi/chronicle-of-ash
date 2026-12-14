@@ -28,12 +28,17 @@ import { LOCATIONS } from '../core/data/locations';
 import { RACE_BY_ID } from '../core/data/races';
 import { SKILL_BY_ID } from '../core/data/skills';
 import { computeDerivedStats } from '../core/engine/derivedStats';
-import { clamp, isStarvationImmune } from '../core/engine/worldActions';
+import {
+  clamp,
+  formatGold,
+  isStarvationImmune,
+} from '../core/engine/worldActions';
 import type { SaveSlotData, WeatherType } from '../core/types/saveSlot';
 import type { WorldEntity } from '../core/world/ashfordMap';
 import type { MonsterArchetype } from '../core/world/monsters';
 import { useSlotManager } from '../store/useSlotManager';
 import { LedgerDrawers, type DrawerTab } from './hud/LedgerDrawers';
+import { PlayerPortraitCanvas } from './hud/PixelPreviews';
 import { RegionMapModal } from './hud/RegionMapModal';
 import { GameWorldCanvas } from './world/GameWorldCanvas';
 import { InteractionModal } from './world/InteractionModal';
@@ -47,52 +52,52 @@ function isDaytime(hour: number): boolean {
 }
 
 function WeatherBadge({ weather }: { weather: WeatherType }) {
-  const iconClass = 'h-3 w-3 text-[#5C5346]';
+  const iconClass = 'h-3 w-3 text-[#C8BFA8]';
   let icon = <Cloud className={iconClass} />;
-  if (weather === 'clear') icon = <Sun className="h-3 w-3 text-[#A67C37]" />;
+  if (weather === 'clear') icon = <Sun className="h-3 w-3 text-[#C99E4C]" />;
   if (weather === 'rain') icon = <CloudRain className={iconClass} />;
   if (weather === 'fog') icon = <CloudFog className={iconClass} />;
-  if (weather === 'ashfall') icon = <Flame className="h-3 w-3 text-[#8B2635]" />;
+  if (weather === 'ashfall') icon = <Flame className="h-3 w-3 text-[#D96B27]" />;
 
   return (
-    <span className="inline-flex items-center gap-1 border border-[#C8BFA8] bg-[#EAE2D3] px-1.5 py-0.5 text-[11px] capitalize text-[#5C5346]">
+    <span className="inline-flex items-center gap-1 border border-[#7A5C29] bg-[#281911] px-2 py-0.5 font-mono text-[10px] capitalize text-[#EAE2D3]">
       {icon}
       <span>{weather}</span>
     </span>
   );
 }
 
-function CompactBar({
+function BrassVialBar({
   label,
   value,
   max,
-  barColor,
+  fillStyle,
   icon,
   suffix = '',
 }: {
   label: string;
   value: number;
   max: number;
-  barColor: string;
+  fillStyle: string;
   icon: React.ReactNode;
   suffix?: string;
 }) {
-  const pct = Math.max(0, Math.min(100, (value / max) * 100));
+  const pct = Math.max(0, Math.min(100, (value / Math.max(1, max)) * 100));
   return (
     <div>
       <div className="mb-0.5 flex items-center justify-between text-[10px]">
-        <span className="flex items-center gap-1 font-semibold uppercase tracking-wider text-[#5C5346]">
+        <span className="flex items-center gap-1 font-display font-semibold uppercase tracking-wider text-[#5C5346]">
           {icon}
           {label}
         </span>
-        <span className="font-mono text-[#1E1B18]">
+        <span className="font-mono font-semibold text-[#1E1B18]">
           {value}/{max}
           {suffix}
         </span>
       </div>
-      <div className="h-1.5 w-full border border-[#C8BFA8] bg-[#EAE2D3]">
+      <div className="vial-track h-2 w-full overflow-hidden">
         <div
-          className={`h-full transition-all duration-200 ${barColor}`}
+          className={`h-full transition-all duration-200 ${fillStyle}`}
           style={{ width: `${pct}%` }}
         />
       </div>
@@ -147,6 +152,9 @@ export function GameHud({ slot }: GameHudProps) {
     'item:stale_bread',
     'item:linen_bandage',
   ];
+
+  // Astrolabe rotation angle: 0deg at noon (12:00), 180deg at midnight (00:00)
+  const dialAngle = ((worldState.hour - 12) / 24) * 360;
 
   useEffect(() => {
     const isTown = [
@@ -373,7 +381,7 @@ export function GameHud({ slot }: GameHudProps) {
   };
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden select-none bg-[#2A2521] text-[#1E1B18]">
+    <div className="relative h-screen w-screen overflow-hidden select-none bg-[#1E1915] text-[#1E1B18]">
       {/* 100% FULLSCREEN 2D WORLD CANVAS */}
       <GameWorldCanvas
         zoneId={worldState.currentLocationId}
@@ -438,168 +446,251 @@ export function GameHud({ slot }: GameHudProps) {
         onUseHotbarItem={handleUseHotbarItem}
       />
 
-      {/* TOP-LEFT FLOATING COMPACT STATUS */}
+      {/* TOP-LEFT CHARACTER MEDALLION & BRASS-RIMMED VITALS */}
       <aside
         aria-label="Character Vitals"
-        className="pointer-events-auto fixed top-3 left-3 z-20 w-64 border border-[#C8BFA8] bg-[#F4EFE6]/93 p-3 shadow-[0_4px_14px_rgba(30,27,24,0.22)]"
+        className="parchment-surface brass-bezel pointer-events-auto fixed top-3 left-3 z-20 w-72 p-3"
       >
-        <div className="flex items-start justify-between gap-2 border-b border-[#C8BFA8] pb-2">
-          <div className="min-w-0">
-            <h1 className="truncate font-display text-sm font-bold text-[#1E1B18]">
-              {character.name}
-            </h1>
-            <p className="truncate text-[11px] text-[#5C5346]">
+        <div className="flex items-center gap-3 border-b border-[#B8AC92] pb-2.5">
+          {/* Octagonal / Shield Portrait Frame */}
+          <div className="brass-bezel recessed-socket relative flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden">
+            <PlayerPortraitCanvas
+              race={character.race}
+              equippedTool={equippedTool}
+              bodyArmorTier={derivedStats.bodyArmorTier}
+              hasShield={derivedStats.hasShield}
+              weaponEnchantment={derivedStats.weaponEnchantment}
+              size={56}
+              scale={1.55}
+            />
+          </div>
+
+          <div className="min-w-0 flex-1">
+            <div className="flex items-start justify-between gap-1">
+              <h1 className="truncate font-fell text-lg leading-tight font-bold text-[#1E1B18]">
+                {character.name}
+              </h1>
+              <button
+                type="button"
+                onClick={() => setDrawerTab('character')}
+                title={
+                  hasUnspentPoints
+                    ? 'Unspent Stat/Skill Points!'
+                    : 'Open Character Folio [C]'
+                }
+                className={`wax-seal shrink-0 rounded-full border border-[#54121B] px-2 py-0.5 font-mono text-[10px] font-bold text-[#F4EFE6] transition-transform active:translate-y-[1px] ${
+                  hasUnspentPoints ? 'animate-pulse ring-2 ring-[#C99E4C]' : ''
+                }`}
+              >
+                Lv.{character.level}
+              </button>
+            </div>
+            <p className="truncate text-xs italic text-[#5C5346]">
               {raceName}
               {character.activeTitle ? ` · ${character.activeTitle}` : ''}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setDrawerTab('character')}
-            title={
-              hasUnspentPoints
-                ? 'Unspent Stat/Skill Points!'
-                : 'Open Character Sheet [C]'
-            }
-            className={`shrink-0 border px-2 py-0.5 font-mono text-[11px] font-bold transition-colors ${
-              hasUnspentPoints
-                ? 'animate-pulse border-[#A67C37] bg-[#8B2635] text-[#F4EFE6] shadow-[0_0_10px_rgba(166,124,55,0.65)]'
-                : 'border-[#C8BFA8] bg-[#EAE2D3] text-[#1E1B18]'
-            }`}
-          >
-            LVL {character.level}
-          </button>
         </div>
 
-        <div className="mt-2 space-y-1.5">
-          <CompactBar
+        <div className="mt-2.5 space-y-1.5">
+          <BrassVialBar
             label="HP"
             value={character.vitals.hp}
             max={character.vitals.maxHp}
-            barColor="bg-[#8B2635]"
+            fillStyle="bg-gradient-to-r from-[#6E1A26] to-[#9E2B3B]"
             icon={<Heart className="h-2.5 w-2.5 text-[#8B2635]" />}
           />
-          <CompactBar
+          <BrassVialBar
             label="MP"
             value={character.vitals.mp}
             max={character.vitals.maxMp}
-            barColor="bg-[#4B5D67]"
-            icon={<Sparkles className="h-2.5 w-2.5 text-[#4B5D67]" />}
+            fillStyle="bg-gradient-to-r from-[#233D5E] to-[#3B6291]"
+            icon={<Sparkles className="h-2.5 w-2.5 text-[#2C4D75]" />}
           />
-          <CompactBar
+          <BrassVialBar
             label="Stamina"
             value={character.vitals.stamina}
             max={character.vitals.maxStamina}
-            barColor="bg-[#3A5A40]"
+            fillStyle="bg-gradient-to-r from-[#2B4631] to-[#4A7352]"
             icon={<Zap className="h-2.5 w-2.5 text-[#3A5A40]" />}
           />
-          <CompactBar
+          <BrassVialBar
             label={character.race === 'vampire' ? 'Blood Thirst' : 'Satiety'}
             value={character.vitals.hunger}
             max={100}
-            barColor={starving ? 'bg-[#8B2635]' : 'bg-[#A67C37]'}
+            fillStyle={
+              starving
+                ? 'bg-[#8B2635]'
+                : 'bg-gradient-to-r from-[#8F5D1B] to-[#C9913B]'
+            }
             icon={<Utensils className="h-2.5 w-2.5 text-[#A67C37]" />}
             suffix="%"
           />
         </div>
 
-        {derivedStats.isVampireDaylight && (
-          <div className="mt-1.5 border border-[#8B2635] bg-[#8B2635]/10 px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#8B2635]">
-            Daylight Burn (-15% Stats)
-          </div>
-        )}
-        {derivedStats.isVampireNight && (
-          <div className="mt-1.5 border border-[#3A5A40] bg-[#3A5A40]/15 px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#3A5A40]">
-            Night Surge (+20% DMG)
-          </div>
-        )}
-
-        {starving && (
-          <div className="mt-2 border border-[#8B2635] bg-[#8B2635]/10 px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#8B2635]">
-            Starving! Eat food soon
-          </div>
-        )}
-        {derivedStats.isOverburdened && (
-          <div className="mt-1.5 border border-[#A67C37] bg-[#A67C37]/15 px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#8B2635]">
-            Overburdened ({derivedStats.equippedWeight.toFixed(1)}/
-            {derivedStats.strWeightThreshold.toFixed(1)} st)
+        {/* Status Badges */}
+        {(starving ||
+          derivedStats.isOverburdened ||
+          derivedStats.isVampireDaylight ||
+          derivedStats.isVampireNight ||
+          isSneaking) && (
+          <div className="mt-2 flex flex-wrap gap-1">
+            {isSneaking && (
+              <span className="border border-[#3A5A40] bg-[#3A5A40] px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-[#F4EFE6]">
+                Sneaking
+              </span>
+            )}
+            {starving && (
+              <span className="border border-[#8B2635] bg-[#8B2635] px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-[#F4EFE6]">
+                Starving
+              </span>
+            )}
+            {derivedStats.isOverburdened && (
+              <span className="border border-[#8B2635] bg-[#8B2635]/15 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-[#8B2635]">
+                Overburdened
+              </span>
+            )}
+            {derivedStats.isVampireDaylight && (
+              <span className="border border-[#8B2635] bg-[#8B2635]/15 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-[#8B2635]">
+                Daylight Burn
+              </span>
+            )}
+            {derivedStats.isVampireNight && (
+              <span className="border border-[#3A5A40] bg-[#3A5A40]/15 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-[#3A5A40]">
+                Night Surge
+              </span>
+            )}
           </div>
         )}
       </aside>
 
-      {/* TOP-RIGHT WORLD & QUICK MENU BAR */}
+      {/* TOP-RIGHT ASTROLABE SUNDIAL & STITCHED COIN POUCH */}
       <header className="pointer-events-auto fixed top-3 right-3 z-20 flex flex-col items-end gap-2">
-        <div className="flex flex-wrap items-center gap-2.5 border border-[#C8BFA8] bg-[#F4EFE6]/93 px-3 py-2 shadow-[0_4px_14px_rgba(30,27,24,0.22)]">
-          <div className="flex items-center gap-1.5 font-mono text-xs font-semibold text-[#1E1B18]">
-            {daytime ? (
-              <Sun className="h-3.5 w-3.5 text-[#A67C37]" />
-            ) : (
-              <Moon className="h-3.5 w-3.5 text-[#5C5346]" />
-            )}
-            <span>
-              Day {worldState.day} | {formatHour(worldState.hour)}
-            </span>
+        <div className="brass-bezel leather-binding flex flex-wrap items-center gap-3 px-3.5 py-2 text-[#F4EFE6]">
+          {/* Rotating Astrolabe Sundial */}
+          <div className="flex items-center gap-2">
+            <div className="brass-bezel relative flex h-8 w-8 items-center justify-center rounded-full bg-[#1E1915]">
+              <div
+                className="transition-transform duration-500"
+                style={{ transform: `rotate(${dialAngle}deg)` }}
+              >
+                {daytime ? (
+                  <Sun className="h-4 w-4 text-[#C99E4C]" />
+                ) : (
+                  <Moon className="h-4 w-4 text-[#A8B8D0]" />
+                )}
+              </div>
+            </div>
+            <div className="leading-tight">
+              <div className="font-mono text-xs font-bold text-[#F4EFE6]">
+                Day {worldState.day} &middot; {formatHour(worldState.hour)}
+              </div>
+              <div className="flex items-center gap-1.5 text-[11px] text-[#C8BFA8]">
+                <MapPin className="h-3 w-3 text-[#D96B27]" />
+                <span className="font-display">
+                  {location ? location.name : worldState.currentLocationId}
+                </span>
+              </div>
+            </div>
           </div>
 
           <WeatherBadge weather={worldState.weather} />
 
-          <div className="hidden items-center gap-1 text-xs font-semibold text-[#1E1B18] sm:flex">
-            <MapPin className="h-3.5 w-3.5 text-[#8B2635]" />
-            <span className="font-display">
-              {location ? location.name : worldState.currentLocationId}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-1 border-l border-[#C8BFA8] pl-2.5 font-mono text-xs font-bold text-[#1E1B18]">
-            <Coins className="h-3.5 w-3.5 text-[#A67C37]" />
-            <span>{inventory.gold}g</span>
+          {/* Stitched Coin Pouch */}
+          <div className="flex items-center gap-1.5 border border-dashed border-[#A67C37]/70 bg-[#1E1915] px-2.5 py-1 font-mono text-xs font-bold text-[#C99E4C]">
+            <Coins className="h-3.5 w-3.5 text-[#C99E4C]" />
+            <span>{formatGold(inventory.gold)}</span>
           </div>
         </div>
 
-        <nav
-          aria-label="Ledger Quick Menus"
-          className="flex flex-wrap items-center gap-1.5"
-        >
+        {worldState.activeEvent && (
+          <div className="parchment-surface brass-bezel max-w-xs px-3 py-1.5 text-right text-[11px]">
+            <span className="font-display font-bold text-[#8B2635]">
+              {worldState.activeEvent.title}:
+            </span>{' '}
+            <span className="italic text-[#5C5346]">
+              {worldState.activeEvent.description}
+            </span>
+          </div>
+        )}
+      </header>
+
+      {/* BOTTOM ACTION DOCK: CONTEXT PROMPT, 1-4 KEYCAPS & MENU KEYCAPS */}
+      <div className="pointer-events-none fixed right-0 bottom-3 left-0 z-20 flex flex-col items-center gap-2 px-3">
+        {nearbyEntity && (
+          <button
+            type="button"
+            onClick={() => setActiveEntity(nearbyEntity)}
+            className="brass-bezel pointer-events-auto flex items-center gap-2.5 bg-[#281911]/95 px-4 py-1.5 text-xs text-[#F4EFE6] transition-transform hover:scale-[1.02] active:translate-y-[1px]"
+          >
+            <span className="keycap-iron px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#C99E4C]">
+              E
+            </span>
+            <span className="font-display font-bold">{nearbyEntity.name}</span>
+            <span className="hidden text-[#C8BFA8] sm:inline">
+              — {nearbyEntity.subtitle}
+            </span>
+          </button>
+        )}
+
+        {/* Heavy Iron-Rimmed Tactile Keycaps Dock */}
+        <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5">
+          {[0, 1, 2, 3].map((idx) => (
+            <div
+              key={idx}
+              className="keycap-iron flex items-center gap-1.5 px-2.5 py-1.5 font-mono text-[10px] text-[#EAE2D3]"
+            >
+              <span className="border border-[#7A5C29] bg-[#1E1915] px-1 font-bold text-[#C99E4C]">
+                {idx + 1}
+              </span>
+              <span className="max-w-[110px] truncate">
+                {renderHotbarLabel(hotbar[idx] ?? null)}
+              </span>
+            </div>
+          ))}
+
+          <span className="mx-1 hidden h-6 w-[1px] bg-[#7A5C29]/50 sm:inline-block" />
+
           <button
             type="button"
             onClick={() => setDrawerTab('character')}
-            className={`relative inline-flex items-center gap-1.5 border px-2.5 py-1.5 text-xs font-semibold shadow-sm transition-colors ${
+            className={`keycap-iron relative inline-flex items-center gap-1.5 px-2.5 py-1.5 font-display text-[11px] font-semibold ${
               drawerTab === 'character'
-                ? 'border-[#8B2635] bg-[#8B2635] text-[#F4EFE6]'
-                : 'border-[#C8BFA8] bg-[#F4EFE6]/93 text-[#1E1B18] hover:bg-[#EAE2D3]'
+                ? 'border-[#C99E4C] text-[#C99E4C]'
+                : 'text-[#EAE2D3]'
             }`}
           >
-            <User className="h-3.5 w-3.5" />
-            <span>[C] Character</span>
+            <User className="h-3.5 w-3.5 text-[#C99E4C]" />
+            <span>[C] Folio</span>
             {hasUnspentPoints && (
-              <span className="h-2 w-2 rounded-full bg-[#A67C37]" />
+              <span className="h-2 w-2 rounded-full bg-[#D96B27]" />
             )}
           </button>
 
           <button
             type="button"
             onClick={() => setDrawerTab('inventory')}
-            className={`inline-flex items-center gap-1.5 border px-2.5 py-1.5 text-xs font-semibold shadow-sm transition-colors ${
+            className={`keycap-iron inline-flex items-center gap-1.5 px-2.5 py-1.5 font-display text-[11px] font-semibold ${
               drawerTab === 'inventory'
-                ? 'border-[#8B2635] bg-[#8B2635] text-[#F4EFE6]'
-                : 'border-[#C8BFA8] bg-[#F4EFE6]/93 text-[#1E1B18] hover:bg-[#EAE2D3]'
+                ? 'border-[#C99E4C] text-[#C99E4C]'
+                : 'text-[#EAE2D3]'
             }`}
           >
-            <Backpack className="h-3.5 w-3.5" />
+            <Backpack className="h-3.5 w-3.5 text-[#C99E4C]" />
             <span>[I] Pack</span>
           </button>
 
           <button
             type="button"
             onClick={() => setDrawerTab('chronicle')}
-            className={`inline-flex items-center gap-1.5 border px-2.5 py-1.5 text-xs font-semibold shadow-sm transition-colors ${
+            className={`keycap-iron inline-flex items-center gap-1.5 px-2.5 py-1.5 font-display text-[11px] font-semibold ${
               drawerTab === 'chronicle'
-                ? 'border-[#8B2635] bg-[#8B2635] text-[#F4EFE6]'
-                : 'border-[#C8BFA8] bg-[#F4EFE6]/93 text-[#1E1B18] hover:bg-[#EAE2D3]'
+                ? 'border-[#C99E4C] text-[#C99E4C]'
+                : 'text-[#EAE2D3]'
             }`}
           >
-            <ScrollText className="h-3.5 w-3.5" />
-            <span>[L] Chronicle</span>
+            <ScrollText className="h-3.5 w-3.5 text-[#C99E4C]" />
+            <span>[L] Journal</span>
           </button>
 
           <button
@@ -608,13 +699,11 @@ export function GameHud({ slot }: GameHudProps) {
               setDrawerTab(null);
               setMapOpen((prev) => !prev);
             }}
-            className={`inline-flex items-center gap-1.5 border px-2.5 py-1.5 text-xs font-semibold shadow-sm transition-colors ${
-              mapOpen
-                ? 'border-[#8B2635] bg-[#8B2635] text-[#F4EFE6]'
-                : 'border-[#C8BFA8] bg-[#F4EFE6]/93 text-[#1E1B18] hover:bg-[#EAE2D3]'
+            className={`keycap-iron inline-flex items-center gap-1.5 px-2.5 py-1.5 font-display text-[11px] font-semibold ${
+              mapOpen ? 'border-[#C99E4C] text-[#C99E4C]' : 'text-[#EAE2D3]'
             }`}
           >
-            <MapIcon className="h-3.5 w-3.5" />
+            <MapIcon className="h-3.5 w-3.5 text-[#C99E4C]" />
             <span>[M] Map</span>
           </button>
 
@@ -622,11 +711,11 @@ export function GameHud({ slot }: GameHudProps) {
             type="button"
             onClick={() => setBgmMuted(bgmEngine.toggleMute())}
             title={bgmMuted ? 'Unmute Music (BGM)' : 'Mute Music (BGM)'}
-            className="inline-flex items-center gap-1 border border-[#C8BFA8] bg-[#F4EFE6]/93 px-2 py-1.5 text-xs font-semibold text-[#1E1B18] shadow-sm transition-colors hover:bg-[#EAE2D3]"
+            className="keycap-iron inline-flex items-center px-2 py-1.5"
             aria-label={bgmMuted ? 'Unmute BGM' : 'Mute BGM'}
           >
             <Music
-              className={`h-3.5 w-3.5 ${bgmMuted ? 'text-[#8B2635] opacity-50' : 'text-[#A67C37]'}`}
+              className={`h-3.5 w-3.5 ${bgmMuted ? 'text-[#8B2635] opacity-60' : 'text-[#C99E4C]'}`}
             />
           </button>
 
@@ -634,7 +723,7 @@ export function GameHud({ slot }: GameHudProps) {
             type="button"
             onClick={() => setSfxMuted(sfxEngine.toggleMute())}
             title={sfxMuted ? 'Unmute Audio SFX' : 'Mute Audio SFX'}
-            className="inline-flex items-center gap-1 border border-[#C8BFA8] bg-[#F4EFE6]/93 px-2 py-1.5 text-xs font-semibold text-[#1E1B18] shadow-sm transition-colors hover:bg-[#EAE2D3]"
+            className="keycap-iron inline-flex items-center px-2 py-1.5"
             aria-label={sfxMuted ? 'Unmute SFX' : 'Mute SFX'}
           >
             {sfxMuted ? (
@@ -648,79 +737,23 @@ export function GameHud({ slot }: GameHudProps) {
             type="button"
             onClick={saveAndReturnToSlots}
             disabled={isLoading}
-            className="inline-flex items-center gap-1.5 border border-[#1E1B18] bg-[#F4EFE6]/93 px-2.5 py-1.5 text-xs font-semibold text-[#1E1B18] shadow-sm transition-colors hover:bg-[#1E1B18] hover:text-[#F4EFE6] disabled:opacity-50"
+            className="keycap-iron inline-flex items-center gap-1.5 px-2.5 py-1.5 font-display text-[11px] font-semibold text-[#F4EFE6] disabled:opacity-50"
           >
-            <LogOut className="h-3.5 w-3.5" />
-            <span>[ESC] Save &amp; Slots</span>
+            <LogOut className="h-3.5 w-3.5 text-[#8B2635]" />
+            <span>[ESC] Save</span>
           </button>
-        </nav>
-
-        {worldState.activeEvent && (
-          <div className="max-w-xs border border-[#8B2635] bg-[#F4EFE6]/95 px-2.5 py-1 text-right text-[11px] shadow-sm">
-            <span className="font-display font-bold text-[#8B2635]">
-              {worldState.activeEvent.title}:
-            </span>{' '}
-            <span className="text-[#5C5346]">
-              {worldState.activeEvent.description}
-            </span>
-          </div>
-        )}
-      </header>
-
-      {/* BOTTOM-CENTER HOTBAR, CONTEXT PROMPT & CONTROL PILL */}
-      <div className="pointer-events-none fixed right-0 bottom-3 left-0 z-20 flex flex-col items-center gap-1.5 px-3">
-        {nearbyEntity && (
-          <button
-            type="button"
-            onClick={() => setActiveEntity(nearbyEntity)}
-            className="pointer-events-auto flex items-center gap-2 border border-[#A67C37] bg-[#1E1B18]/92 px-3.5 py-1.5 text-xs text-[#F4EFE6] shadow-md transition-transform hover:scale-[1.02]"
-          >
-            <span className="border border-[#A67C37] bg-[#8B2635] px-1.5 py-0.5 font-mono text-[10px] font-bold">
-              E
-            </span>
-            <span className="font-display font-semibold">
-              {nearbyEntity.name}
-            </span>
-            <span className="hidden text-[#C8BFA8] sm:inline">
-              — {nearbyEntity.subtitle}
-            </span>
-          </button>
-        )}
-
-        {/* 1-4 Hotbar */}
-        <div className="pointer-events-auto flex flex-wrap justify-center gap-1.5">
-          {[0, 1, 2, 3].map((idx) => (
-            <div
-              key={idx}
-              className="flex items-center gap-1.5 border border-[#C8BFA8] bg-[#F4EFE6]/92 px-2.5 py-1 font-mono text-[10px] text-[#1E1B18] shadow-sm"
-            >
-              <span className="border border-[#C8BFA8] bg-[#EAE2D3] px-1 font-bold text-[#8B2635]">
-                {idx + 1}
-              </span>
-              <span className="max-w-[115px] truncate">
-                {renderHotbarLabel(hotbar[idx] ?? null)}
-              </span>
-            </div>
-          ))}
         </div>
 
-        <div className="border border-[#C8BFA8] bg-[#F4EFE6]/92 px-4 py-1.5 font-mono text-[11px] text-[#5C5346] shadow-[0_2px_10px_rgba(30,27,24,0.2)]">
-          <strong className="text-[#1E1B18]">WASD</strong>: Move{' '}
-          <span className="text-[#C8BFA8]">|</span>{' '}
-          <strong className="text-[#1E1B18]">SPACE</strong>: Jump{' '}
-          <span className="text-[#C8BFA8]">|</span>{' '}
-          <strong className="text-[#1E1B18]">CLICK/J</strong>: Strike{' '}
-          <span className="text-[#C8BFA8]">|</span>{' '}
-          <strong className="text-[#1E1B18]">SHIFT</strong>: Sneak{' '}
-          {isSneaking && (
-            <span className="border border-[#3A5A40] bg-[#3A5A40] px-1 text-[10px] text-[#F4EFE6]">
-              ON
-            </span>
-          )}{' '}
-          <span className="text-[#C8BFA8]">|</span>{' '}
-          <strong className="text-[#1E1B18]">1-4</strong>: Skills/Items{' '}
-          <span className="text-[#C8BFA8]">|</span>{' '}
-          <strong className="text-[#1E1B18]">E</strong>: Interact
+        <div className="parchment-surface brass-bezel px-3.5 py-1 font-mono text-[10px] text-[#5C5346]">
+          <strong className="text-[#1E1B18]">WASD</strong> Move{' '}
+          <span className="text-[#B8AC92]">|</span>{' '}
+          <strong className="text-[#1E1B18]">SPACE</strong> Jump{' '}
+          <span className="text-[#B8AC92]">|</span>{' '}
+          <strong className="text-[#1E1B18]">SHIFT</strong> Sneak{' '}
+          <span className="text-[#B8AC92]">|</span>{' '}
+          <strong className="text-[#1E1B18]">CLICK/J</strong> Strike{' '}
+          <span className="text-[#B8AC92]">|</span>{' '}
+          <strong className="text-[#1E1B18]">E</strong> Interact
         </div>
       </div>
 

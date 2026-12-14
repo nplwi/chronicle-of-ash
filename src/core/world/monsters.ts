@@ -114,6 +114,8 @@ export const MONSTER_ARCHETYPES: Record<string, MonsterArchetype> = {
     radius: 11,
     dropTable: [
       { item: ITEM_TEMPLATES.rusty_shortsword, chance: 0.22 },
+      { item: ITEM_TEMPLATES.parrying_dagger, chance: 0.14 },
+      { item: ITEM_TEMPLATES.copper_luck_ring, chance: 0.12 },
       { item: ITEM_TEMPLATES.stale_bread, chance: 0.35 },
     ],
   },
@@ -137,6 +139,8 @@ export const MONSTER_ARCHETYPES: Record<string, MonsterArchetype> = {
     radius: 12,
     dropTable: [
       { item: ITEM_TEMPLATES.leather_jerkin, chance: 0.22 },
+      { item: ITEM_TEMPLATES.leather_leggings, chance: 0.18 },
+      { item: ITEM_TEMPLATES.boiled_leather_cap, chance: 0.16 },
       { item: ITEM_TEMPLATES.iron_longsword, chance: 0.12 },
       { item: ITEM_TEMPLATES.linen_bandage, chance: 0.4 },
     ],
@@ -231,6 +235,7 @@ export const MONSTER_ARCHETYPES: Record<string, MonsterArchetype> = {
     radius: 15,
     dropTable: [
       { item: ITEM_TEMPLATES.wyvern_scale, chance: 0.75 },
+      { item: ITEM_TEMPLATES.elven_swiftboots, chance: 0.12 },
       { item: ITEM_TEMPLATES.monster_core, chance: 0.45 },
     ],
   },
@@ -255,6 +260,8 @@ export const MONSTER_ARCHETYPES: Record<string, MonsterArchetype> = {
     dropTable: [
       { item: ITEM_TEMPLATES.monster_core, chance: 0.65 },
       { item: ITEM_TEMPLATES.cursed_relic, chance: 0.25 },
+      { item: ITEM_TEMPLATES.demonbone_visage, chance: 0.12 },
+      { item: ITEM_TEMPLATES.runic_mage_gloves, chance: 0.1 },
     ],
   },
   archdemon_boss: {
@@ -279,7 +286,9 @@ export const MONSTER_ARCHETYPES: Record<string, MonsterArchetype> = {
     dropTable: [
       { item: ITEM_TEMPLATES.cursed_relic, chance: 1.0 },
       { item: ITEM_TEMPLATES.monster_core, chance: 1.0 },
-      { item: ITEM_TEMPLATES.heavy_greataxe, chance: 0.5 },
+      { item: ITEM_TEMPLATES.abyssal_demonblade, chance: 0.45 },
+      { item: ITEM_TEMPLATES.abyssal_armor, chance: 0.35 },
+      { item: ITEM_TEMPLATES.demon_heart_talisman, chance: 0.5 },
     ],
   },
 };

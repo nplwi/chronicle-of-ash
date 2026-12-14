@@ -70,24 +70,24 @@ export function CompendiumModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#1E1B18]/45 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#140F0C]/70 p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="compendium-title"
     >
-      <div className="w-full max-w-3xl border border-[#C8BFA8] bg-[#F4EFE6] shadow-[0_8px_30px_rgba(30,27,24,0.22)]">
+      <div className="parchment-surface brass-bezel ink-fade-in w-full max-w-3xl overflow-hidden">
         {/* Ledger Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#C8BFA8] bg-[#EAE2D3] px-6 py-4">
+        <div className="leather-binding flex flex-wrap items-center justify-between gap-3 border-b border-[#7A5C29] px-6 py-4 text-[#F4EFE6]">
           <div className="flex items-center gap-3">
-            <BookOpen className="h-5 w-5 text-[#8B2635]" strokeWidth={1.75} />
+            <BookOpen className="h-5 w-5 text-[#C99E4C]" strokeWidth={1.75} />
             <div>
               <h2
                 id="compendium-title"
-                className="font-display text-lg font-bold tracking-wide text-[#1E1B18]"
+                className="font-display text-lg font-bold tracking-wide text-[#F4EFE6]"
               >
                 Account Compendium
               </h2>
-              <p className="text-xs text-[#5C5346]">
+              <p className="text-xs italic text-[#C8BFA8]">
                 Permanent archive of discovered lineages and defeated beasts
               </p>
             </div>

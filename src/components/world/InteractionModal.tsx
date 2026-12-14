@@ -34,6 +34,7 @@ import {
 } from '../../core/engine/sandboxEngine';
 import {
   consumeTemplateItems,
+  formatGold,
   getInventoryWeight,
   grantSkill,
   mergeInventoryItem,
@@ -169,23 +170,23 @@ export function InteractionModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#1E1B18]/50 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#140F0C]/70 p-4"
       role="dialog"
       aria-modal="true"
     >
-      <div className="max-h-[88vh] w-full max-w-lg overflow-y-auto border border-[#C8BFA8] bg-[#F4EFE6] shadow-[0_10px_32px_rgba(30,27,24,0.3)]">
+      <div className="parchment-surface brass-bezel ink-fade-in parchment-scroll max-h-[88vh] w-full max-w-lg overflow-y-auto">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-[#C8BFA8] bg-[#EAE2D3] px-5 py-3.5">
+        <div className="leather-binding flex items-center justify-between border-b border-[#7A5C29] px-5 py-3.5 text-[#F4EFE6]">
           <div>
-            <h3 className="font-display text-base font-bold text-[#1E1B18]">
+            <h3 className="font-display text-base font-bold text-[#F4EFE6]">
               {entity.name}
             </h3>
-            <p className="text-xs text-[#5C5346]">{entity.subtitle}</p>
+            <p className="text-xs italic text-[#C8BFA8]">{entity.subtitle}</p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="border border-[#C8BFA8] bg-[#F4EFE6] p-1 text-[#1E1B18] hover:bg-[#E2D8C5]"
+            className="keycap-iron p-1 text-[#F4EFE6]"
             aria-label="Close"
           >
             <X className="h-4 w-4" />
@@ -924,7 +925,7 @@ export function InteractionModal({
                   &middot; Supply-Demand Active
                 </span>
                 <span className="font-mono font-bold text-[#1E1B18]">
-                  Purse: {inventory.gold}g
+                  Purse: {formatGold(inventory.gold)}
                 </span>
               </div>
 
@@ -1101,7 +1102,7 @@ export function InteractionModal({
                   </strong>
                 </span>
                 <span className="font-mono font-bold text-[#1E1B18]">
-                  Purse: {inventory.gold}g
+                  Purse: {formatGold(inventory.gold)}
                 </span>
               </div>
               <div className="max-h-[300px] space-y-1.5 overflow-y-auto pr-1">

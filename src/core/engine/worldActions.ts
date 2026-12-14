@@ -32,6 +32,20 @@ export function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
 
+export function formatGold(amount: number): string {
+  if (!Number.isFinite(amount)) return '0g';
+  const abs = Math.abs(amount);
+  const sign = amount < 0 ? '-' : '';
+  const fmt = (n: number, suffix: string) =>
+    `${sign}${n.toFixed(2).replace(/\.?0+$/, '')}${suffix}g`;
+
+  if (abs >= 1e12) return fmt(abs / 1e12, 'T');
+  if (abs >= 1e9) return fmt(abs / 1e9, 'B');
+  if (abs >= 1e6) return fmt(abs / 1e6, 'M');
+  if (abs >= 100_000) return fmt(abs / 1e3, 'K');
+  return `${Math.round(amount).toLocaleString()}g`;
+}
+
 export function xpToNextLevel(level: number): number {
   return level * 100;
 }

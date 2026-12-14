@@ -111,6 +111,13 @@ export const LOCATIONS: Record<string, LocationDefinition> = {
     description: 'A fog-shrouded smuggling port welcoming exiles, undead, and forbidden lore.',
     actions: [],
   },
+  town_jail: {
+    id: 'town_jail',
+    name: 'Ashford Town Jail',
+    region: 'Gatehouse Dungeon',
+    description: 'Damp stone cells beneath the watchtower. Break rocks, bribe the warden, or pry the sewer grate.',
+    actions: [],
+  },
 };
 
 export const DEFAULT_LOCATION_ID = 'ashford_outskirts';

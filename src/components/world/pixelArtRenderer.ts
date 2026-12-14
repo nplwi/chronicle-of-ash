@@ -1,4 +1,9 @@
-import type { RaceId, ToolKind } from '../../core/types/saveSlot';
+import type { BodyArmorTier } from '../../core/engine/derivedStats';
+import type {
+  EnchantmentKind,
+  RaceId,
+  ToolKind,
+} from '../../core/types/saveSlot';
 import {
   TILE_SIZE,
   type TileType,
@@ -16,6 +21,10 @@ export interface PlayerRenderState {
   race: RaceId;
   attackProgress: number; // 0 = idle, 0..1 = swinging
   equippedTool: ToolKind | null;
+  bodyArmorTier?: BodyArmorTier;
+  hasShield?: boolean;
+  weaponEnchantment?: EnchantmentKind | null;
+  isSneaking?: boolean;
 }
 
 interface RacePalette {
@@ -349,6 +358,35 @@ export function drawEntity(
     ctx.fillRect(cx + 1, cy - 10, 7, 8);
     ctx.fillStyle = '#8B2635';
     ctx.fillRect(cx - 6, cy - 10, 3, 2);
+  } else if (entity.kind === 'locked_chest') {
+    ctx.fillStyle = '#4A321F';
+    ctx.fillRect(cx - 9, cy - 3, 18, 12);
+    ctx.fillStyle = '#A67C37';
+    ctx.fillRect(cx - 9, cy - 5, 18, 3);
+    ctx.fillStyle = '#F2A649';
+    ctx.fillRect(cx - 2, cy - 2, 4, 4);
+  } else if (entity.kind === 'jail_rocks') {
+    ctx.fillStyle = '#6E6A63';
+    ctx.fillRect(cx - 11, cy - 4, 14, 11);
+    ctx.fillRect(cx - 2, cy - 9, 12, 10);
+    ctx.fillStyle = '#8A857C';
+    ctx.fillRect(cx - 7, cy - 6, 8, 5);
+  } else if (entity.kind === 'jail_warden') {
+    ctx.fillStyle = '#3E4A59';
+    ctx.fillRect(cx - 7, cy - 4, 14, 14);
+    ctx.fillStyle = '#DFB995';
+    ctx.fillRect(cx - 5, cy - 13, 10, 9);
+    ctx.fillStyle = '#57534C';
+    ctx.fillRect(cx - 6, cy - 16, 12, 4);
+    ctx.fillStyle = '#A67C37';
+    ctx.fillRect(cx + 6, cy - 4, 4, 5); // keyring
+  } else if (entity.kind === 'sewer_grate') {
+    ctx.fillStyle = '#2A2522';
+    ctx.fillRect(cx - 10, cy - 6, 20, 12);
+    ctx.fillStyle = '#6E6A63';
+    for (let i = -8; i <= 6; i += 4) {
+      ctx.fillRect(cx + i, cy - 6, 2, 12);
+    }
   }
 
   if (isHighlighted) {
@@ -446,7 +484,13 @@ export function drawPlayer(
   ctx.fill();
 
   const walkBob = player.isMoving ? Math.abs(Math.sin(timeMs / 95)) * 2 : 0;
-  const drawY = Math.round(gy - player.z - walkBob);
+  const sneakDrop = player.isSneaking ? 3 : 0;
+  const drawY = Math.round(gy - player.z - walkBob + sneakDrop);
+
+  ctx.save();
+  if (player.isSneaking) {
+    ctx.globalAlpha = 0.72;
+  }
 
   const stride = player.isMoving ? Math.sin(timeMs / 95) * 2.5 : 0;
   ctx.fillStyle = '#3B322A';
@@ -457,8 +501,28 @@ export function drawPlayer(
   const bodyW = isLarge ? 16 : 12;
   const halfB = bodyW / 2;
 
-  ctx.fillStyle = player.race === 'golem' ? '#57534C' : player.race === 'skeleton' ? '#D6D0C4' : '#8F826F';
+  // Paper-doll Body Armor Tier
+  const torsoColor =
+    player.bodyArmorTier === 'iron'
+      ? '#8C9298'
+      : player.bodyArmorTier === 'leather'
+        ? '#5E422E'
+        : player.race === 'golem'
+          ? '#57534C'
+          : player.race === 'skeleton'
+            ? '#D6D0C4'
+            : '#8F826F';
+
+  ctx.fillStyle = torsoColor;
   ctx.fillRect(gx - halfB, drawY - 4, bodyW, 10);
+  if (player.bodyArmorTier === 'iron') {
+    ctx.fillStyle = '#B8BEC4';
+    ctx.fillRect(gx - halfB + 2, drawY - 3, bodyW - 4, 3);
+  } else if (player.bodyArmorTier === 'leather') {
+    ctx.fillStyle = '#A67C37';
+    ctx.fillRect(gx - halfB + 2, drawY - 2, 2, 2);
+    ctx.fillRect(gx + halfB - 4, drawY - 2, 2, 2);
+  }
   ctx.fillStyle = palette.accent;
   ctx.fillRect(gx - halfB, drawY + 2, bodyW, 2);
   if (player.race === 'golem') {
@@ -501,7 +565,16 @@ export function drawPlayer(
     }
   }
 
-  // Idle equipped tool visible in hand
+  // Off-hand Shield Paper-Doll
+  if (player.hasShield) {
+    const sx = player.facing === 'left' ? gx + 5 : gx - 9;
+    ctx.fillStyle = '#6E747A';
+    ctx.fillRect(sx, drawY - 3, 5, 7);
+    ctx.fillStyle = '#A67C37';
+    ctx.fillRect(sx + 1, drawY - 1, 3, 3);
+  }
+
+  // Idle equipped tool visible in hand (with optional enchantment glow)
   if (player.attackProgress === 0 && player.equippedTool) {
     ctx.save();
     const handX = player.facing === 'left' ? gx - 7 : gx + 6;
@@ -510,6 +583,18 @@ export function drawPlayer(
       ctx.scale(-1, 1);
     }
     ctx.rotate(-0.35);
+    if (player.weaponEnchantment) {
+      const glow =
+        player.weaponEnchantment === 'fire'
+          ? 'rgba(217, 107, 39, 0.55)'
+          : player.weaponEnchantment === 'frost'
+            ? 'rgba(116, 185, 255, 0.55)'
+            : player.weaponEnchantment === 'holy'
+              ? 'rgba(242, 166, 73, 0.65)'
+              : 'rgba(139, 38, 53, 0.6)';
+      ctx.fillStyle = glow;
+      ctx.fillRect(2, -5, 16, 10);
+    }
     drawToolSprite(ctx, player.equippedTool, 0, 0);
     ctx.restore();
   }
@@ -541,12 +626,64 @@ export function drawPlayer(
     ctx.restore();
 
     ctx.save();
-    ctx.strokeStyle = `rgba(244, 239, 230, ${0.9 - player.attackProgress * 0.7})`;
+    ctx.strokeStyle =
+      player.weaponEnchantment === 'fire'
+        ? `rgba(217, 107, 39, ${0.95 - player.attackProgress * 0.6})`
+        : player.weaponEnchantment === 'frost'
+          ? `rgba(116, 185, 255, ${0.95 - player.attackProgress * 0.6})`
+          : player.weaponEnchantment === 'holy'
+            ? `rgba(242, 166, 73, ${0.95 - player.attackProgress * 0.6})`
+            : `rgba(244, 239, 230, ${0.9 - player.attackProgress * 0.7})`;
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.arc(gx, drawY, 21, angleBase - 0.8, angleBase + 0.8);
     ctx.stroke();
     ctx.restore();
+  }
+
+  ctx.restore();
+}
+
+export function drawTownGuard(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  hasTorch: boolean,
+  hostile: boolean,
+  timeMs: number
+) {
+  const gx = Math.round(x);
+  const gy = Math.round(y);
+  const bob = Math.sin(timeMs / 130 + gx) * 1.2;
+  const drawY = Math.round(gy + bob);
+
+  ctx.fillStyle = 'rgba(30, 27, 24, 0.35)';
+  ctx.beginPath();
+  ctx.ellipse(gx, gy + 9, 8, 3.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = hostile ? '#8B2635' : '#3E4A59';
+  ctx.fillRect(gx - 6, drawY - 4, 12, 11);
+  ctx.fillStyle = '#DFB995';
+  ctx.fillRect(gx - 4, drawY - 12, 8, 8);
+  ctx.fillStyle = '#6E6A63';
+  ctx.fillRect(gx - 5, drawY - 15, 10, 4);
+
+  // Spear
+  ctx.fillStyle = '#5E422E';
+  ctx.fillRect(gx + 7, drawY - 16, 2, 24);
+  ctx.fillStyle = '#B8B4AC';
+  ctx.fillRect(gx + 6, drawY - 20, 4, 4);
+
+  // Torch at night
+  if (hasTorch) {
+    ctx.fillStyle = '#5E422E';
+    ctx.fillRect(gx - 9, drawY - 6, 2, 8);
+    const flicker = Math.sin(timeMs / 90 + gx) * 1.2;
+    ctx.fillStyle = '#D96B27';
+    ctx.fillRect(gx - 10, drawY - 10 + flicker, 4, 4);
+    ctx.fillStyle = '#F2A649';
+    ctx.fillRect(gx - 9, drawY - 9 + flicker, 2, 2);
   }
 }
 

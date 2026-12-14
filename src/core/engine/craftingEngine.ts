@@ -1,5 +1,6 @@
 import { ITEM_TEMPLATES } from '../data/items';
 import type {
+  EnchantmentKind,
   InventoryItem,
   ItemQuality,
   SaveSlotData,
@@ -278,6 +279,59 @@ export function repairGearItem(
       xpDelta: 6,
       category: 'labor',
       chronicleText: `Repaired ${item.name} to full durability at the Anvil.`,
+    }
+  );
+}
+
+export const ENCHANTMENT_INFO: {
+  kind: EnchantmentKind;
+  label: string;
+  effect: string;
+}[] = [
+  { kind: 'fire', label: 'Fire', effect: '+6 DMG & Burn / +3 Ward DEF' },
+  { kind: 'frost', label: 'Frost', effect: '+4 DMG & 45% Slow / +3 Ward DEF' },
+  { kind: 'lifesteal', label: 'Lifesteal', effect: '+12% Lifesteal / +3 Ward DEF' },
+  { kind: 'holy', label: 'Holy', effect: '+12 DMG (2x Undead/Demons) / +3 DEF' },
+];
+
+export function enchantItemWithCore(
+  slot: SaveSlotData,
+  itemId: string,
+  enchantment: EnchantmentKind
+): SaveSlotData {
+  const item = slot.inventory.items.find((i) => i.id === itemId);
+  if (!item || !item.equipSlot) return slot;
+
+  const afterCore = consumeTemplateItems(slot, 'monster_core', 1);
+  if (!afterCore) return slot;
+
+  const tag = enchantment.charAt(0).toUpperCase() + enchantment.slice(1);
+  const cleanName = item.name.replace(/^\[(Fire|Frost|Lifesteal|Holy)\]\s+/, '');
+  const updatedItems = afterCore.inventory.items.map((i) =>
+    i.id === itemId
+      ? {
+          ...i,
+          enchantment,
+          name: `[${tag}] ${cleanName}`,
+        }
+      : i
+  );
+
+  return applyWorldOutcome(
+    {
+      ...afterCore,
+      inventory: {
+        ...afterCore.inventory,
+        items: updatedItems,
+      },
+    },
+    {
+      hoursCost: 1,
+      staminaDelta: -10,
+      hungerDelta: -3,
+      xpDelta: 20,
+      category: 'milestone',
+      chronicleText: `Socketed a Monster Core into ${cleanName}, granting [${tag}] enchantment!`,
     }
   );
 }

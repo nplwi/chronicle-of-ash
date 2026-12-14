@@ -1,4 +1,6 @@
-import type { SaveSlotData } from '../types/saveSlot';
+import type { EnchantmentKind, SaveSlotData } from '../types/saveSlot';
+
+export type BodyArmorTier = 'none' | 'cloth' | 'leather' | 'iron';
 
 export interface DerivedStats {
   meleeDamage: number;
@@ -17,6 +19,9 @@ export interface DerivedStats {
   hungerDrainMultiplier: number;
   isVampireDaylight: boolean;
   isVampireNight: boolean;
+  weaponEnchantment: EnchantmentKind | null;
+  hasShield: boolean;
+  bodyArmorTier: BodyArmorTier;
 }
 
 export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
@@ -28,8 +33,11 @@ export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
   let weaponDamage = 0;
   let armorDefense = 0;
   let equippedWeight = 0;
+  let weaponEnchantment: EnchantmentKind | null = null;
+  let enchantLifesteal = 0;
+  let enchantDmgBonus = 0;
 
-  for (const itemId of Object.values(equipped)) {
+  for (const [eqSlot, itemId] of Object.entries(equipped)) {
     if (!itemId) continue;
     const item = itemById.get(itemId);
     if (!item) continue;
@@ -40,7 +48,27 @@ export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
         : 1;
     weaponDamage += (item.attackDamage ?? 0) * durRatio;
     armorDefense += (item.defense ?? 0) * durRatio;
+
+    if (eqSlot === 'mainHand' && item.enchantment) {
+      weaponEnchantment = item.enchantment;
+      if (item.enchantment === 'fire') enchantDmgBonus += 6;
+      if (item.enchantment === 'frost') enchantDmgBonus += 4;
+      if (item.enchantment === 'holy') enchantDmgBonus += 12;
+      if (item.enchantment === 'lifesteal') enchantLifesteal += 12;
+    } else if (item.enchantment) {
+      armorDefense += 3;
+    }
   }
+
+  const bodyItem = equipped.body ? itemById.get(equipped.body) : undefined;
+  const bodyArmorTier: BodyArmorTier = !bodyItem
+    ? 'none'
+    : bodyItem.templateId.includes('iron')
+      ? 'iron'
+      : bodyItem.templateId.includes('leather')
+        ? 'leather'
+        : 'cloth';
+  const hasShield = Boolean(equipped.offHand && itemById.get(equipped.offHand));
 
   const swordLvl = skills.swordsmanship?.level ?? 0;
   const smithLvl = skills.blacksmithing?.level ?? 0;
@@ -54,7 +82,11 @@ export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
 
   const weaponEfficiency = 1 + Math.floor(smithLvl / 10) * 0.1;
   let meleeDamage =
-    3 + stats.str * 1.4 + weaponDamage * weaponEfficiency + swordLvl * 1.5;
+    3 +
+    stats.str * 1.4 +
+    weaponDamage * weaponEfficiency +
+    swordLvl * 1.5 +
+    enchantDmgBonus;
   let magicDamage = 6 + stats.int * 2.0;
 
   if (race === 'elf') magicDamage *= 1.15;
@@ -107,7 +139,7 @@ export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
     (1 - stealthLvl * 0.006) * (race === 'goblin' ? 0.8 : 1)
   );
 
-  const lifestealPct = race === 'vampire' ? 15 : 0;
+  const lifestealPct = (race === 'vampire' ? 15 : 0) + enchantLifesteal;
   const hungerDrainMultiplier =
     race === 'ogre' ? 2.5 : race === 'minotaur' ? 1.8 : 1;
 
@@ -128,5 +160,8 @@ export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
     hungerDrainMultiplier,
     isVampireDaylight,
     isVampireNight,
+    weaponEnchantment,
+    hasShield,
+    bodyArmorTier,
   };
 }

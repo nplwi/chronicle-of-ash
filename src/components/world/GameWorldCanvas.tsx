@@ -23,6 +23,7 @@ import {
   drawPortal,
   drawProjectile,
   drawTile,
+  drawTownGuard,
   type FacingDir,
 } from './pixelArtRenderer';
 
@@ -59,6 +60,19 @@ interface ActiveMonster {
   respawnTimer: number;
   facingRight: boolean;
   isMoving: boolean;
+  slowTimer: number;
+}
+
+interface GuardActor {
+  id: string;
+  x: number;
+  y: number;
+  spawnX: number;
+  spawnY: number;
+  patrolAngle: number;
+  patrolTimer: number;
+  cooldown: number;
+  isWildernessPatrol: boolean;
 }
 
 interface CompanionActor {
@@ -96,8 +110,13 @@ interface GameWorldCanvasProps {
   isBloodMoonNight: boolean;
   worldHour: number;
   weather: string;
+  hostileGuards: boolean;
+  agiStat: number;
   isModalOpen: boolean;
   onCombatStateChange?: (inCombat: boolean) => void;
+  onSneakChange?: (sneaking: boolean) => void;
+  onSentToJail: () => void;
+  onSkirmishAssist: () => void;
   onInteractEntity: (entity: WorldEntity) => void;
   onStrikeEntity: (entity: WorldEntity) => void;
   onNearbyEntityChange: (entity: WorldEntity | null) => void;
@@ -142,6 +161,7 @@ function createZoneMonsters(
         respawnTimer: 0,
         facingRight: true,
         isMoving: false,
+        slowTimer: 0,
       };
     })
     .filter((m): m is ActiveMonster => Boolean(m));
@@ -178,6 +198,7 @@ function createZoneMonsters(
           respawnTimer: 0,
           facingRight: true,
           isMoving: false,
+          slowTimer: 0,
         });
       }
     }
@@ -207,11 +228,69 @@ function createZoneMonsters(
         respawnTimer: 0,
         facingRight: true,
         isMoving: false,
+        slowTimer: 0,
       });
     }
   }
 
   return base;
+}
+
+function createZoneGuards(zone: ZoneDefinition): GuardActor[] {
+  const isTown = [
+    'ashford_outskirts',
+    'ironhold',
+    'sylvanreach',
+    'shadowport',
+  ].includes(zone.id);
+
+  if (isTown) {
+    return [
+      {
+        id: `${zone.id}-g1`,
+        x: Math.floor(zone.cols * 0.45) * TILE_SIZE,
+        y: Math.floor(zone.rows * 0.45) * TILE_SIZE,
+        spawnX: Math.floor(zone.cols * 0.45) * TILE_SIZE,
+        spawnY: Math.floor(zone.rows * 0.45) * TILE_SIZE,
+        patrolAngle: 0,
+        patrolTimer: 2,
+        cooldown: 0,
+        isWildernessPatrol: false,
+      },
+      {
+        id: `${zone.id}-g2`,
+        x: Math.floor(zone.cols * 0.65) * TILE_SIZE,
+        y: Math.floor(zone.rows * 0.5) * TILE_SIZE,
+        spawnX: Math.floor(zone.cols * 0.65) * TILE_SIZE,
+        spawnY: Math.floor(zone.rows * 0.5) * TILE_SIZE,
+        patrolAngle: Math.PI,
+        patrolTimer: 2,
+        cooldown: 0,
+        isWildernessPatrol: false,
+      },
+    ];
+  }
+
+  // Wilderness allied patrol for Faction Skirmishes (except Abyssal Rift & Town Jail)
+  if (zone.monsterSpawns.length > 0 && zone.id !== 'abyssal_rift') {
+    const sx = Math.floor(zone.cols * 0.45) * TILE_SIZE;
+    const sy = Math.floor(zone.rows * 0.5) * TILE_SIZE;
+    return [
+      {
+        id: `${zone.id}-patrol-1`,
+        x: sx,
+        y: sy,
+        spawnX: sx,
+        spawnY: sy,
+        patrolAngle: 0,
+        patrolTimer: 2,
+        cooldown: 0,
+        isWildernessPatrol: true,
+      },
+    ];
+  }
+
+  return [];
 }
 
 function isTileBlocked(
@@ -275,8 +354,13 @@ export function GameWorldCanvas({
   isBloodMoonNight,
   worldHour,
   weather,
+  hostileGuards,
+  agiStat,
   isModalOpen,
   onCombatStateChange,
+  onSneakChange,
+  onSentToJail,
+  onSkirmishAssist,
   onInteractEntity,
   onStrikeEntity,
   onNearbyEntityChange,
@@ -303,12 +387,14 @@ export function GameWorldCanvas({
     camY: 0,
     facing: 'down' as FacingDir,
     isMoving: false,
+    isSneaking: false,
     swingTimer: 0,
     swingCooldown: 0,
     portalCooldown: 0.8,
     skillCooldowns: new Map<string, number>(),
     hitFlashes: new Map<string, number>(),
     monsters: createZoneMonsters(initialZone, bounties, isBloodMoonNight),
+    guards: createZoneGuards(initialZone),
     companionActors: [] as CompanionActor[],
     projectiles: [] as ActiveProjectile[],
     slashWaveTimer: 0,
@@ -336,8 +422,13 @@ export function GameWorldCanvas({
     isBloodMoonNight,
     worldHour,
     weather,
+    hostileGuards,
+    agiStat,
     isModalOpen,
     onCombatStateChange,
+    onSneakChange,
+    onSentToJail,
+    onSkirmishAssist,
     onInteractEntity,
     onStrikeEntity,
     onNearbyEntityChange,
@@ -363,8 +454,13 @@ export function GameWorldCanvas({
     isBloodMoonNight,
     worldHour,
     weather,
+    hostileGuards,
+    agiStat,
     isModalOpen,
     onCombatStateChange,
+    onSneakChange,
+    onSentToJail,
+    onSkirmishAssist,
     onInteractEntity,
     onStrikeEntity,
     onNearbyEntityChange,
@@ -398,6 +494,7 @@ export function GameWorldCanvas({
         propsRef.current.bounties,
         propsRef.current.isBloodMoonNight
       );
+      st.guards = createZoneGuards(nextZone);
       st.companionActors = propsRef.current.companions.map((c, idx) => ({
         id: c.id,
         x: st.x - 18 * (idx + 1),
@@ -487,10 +584,27 @@ export function GameWorldCanvas({
     let hitMonster = false;
     for (const m of st.monsters) {
       if (m.hp <= 0) continue;
+      const isUndeadOrDemon =
+        m.archetype.id === 'lesser_demon' ||
+        m.archetype.id === 'archdemon_boss' ||
+        m.archetype.id === 'skeleton';
+      const holyMult =
+        ds.weaponEnchantment === 'holy' && isUndeadOrDemon ? 1.5 : 1;
       if (Math.hypot(hitX - m.x, hitY - m.y) <= m.archetype.radius + 20) {
         const isCrit = Math.random() * 100 < ds.critChancePct;
-        const dmg = Math.round(ds.meleeDamage * (isCrit ? 1.65 : 1));
+        const dmg = Math.round(ds.meleeDamage * holyMult * (isCrit ? 1.65 : 1));
         damageMonster(m, dmg, isCrit, dirVec.dx * 110, dirVec.dy * 110);
+        if (ds.weaponEnchantment === 'frost') {
+          m.slowTimer = 2.5;
+        } else if (ds.weaponEnchantment === 'fire') {
+          st.feedbacks.push({
+            x: m.x,
+            y: m.y - 28,
+            text: 'BURN!',
+            color: '#D96B27',
+            life: 0.65,
+          });
+        }
         if (ds.lifestealPct > 0) {
           const heal = Math.max(1, Math.round((dmg * ds.lifestealPct) / 100));
           propsRef.current.onUseActiveSkill('vamp_lifesteal', 0, 0, heal);
@@ -672,6 +786,12 @@ export function GameWorldCanvas({
 
       stateRef.current.keys.add(key);
 
+      if (key === 'shift') {
+        stateRef.current.isSneaking = !stateRef.current.isSneaking;
+        propsRef.current.onSneakChange?.(stateRef.current.isSneaking);
+        return;
+      }
+
       if (key === ' ' && stateRef.current.z === 0) {
         stateRef.current.vz = JUMP_VELOCITY;
       } else if (key === 'j') {
@@ -752,7 +872,9 @@ export function GameWorldCanvas({
           st.facing = vy > 0 ? 'down' : 'up';
         }
 
-        const speed = BASE_MOVE_SPEED * p.derivedStats.moveSpeedMultiplier;
+        const sneakMult = st.isSneaking ? 0.72 : 1;
+        const speed =
+          BASE_MOVE_SPEED * p.derivedStats.moveSpeedMultiplier * sneakMult;
         const nx = st.x + vx * speed * dt;
         const ny = st.y + vy * speed * dt;
 
@@ -803,6 +925,7 @@ export function GameWorldCanvas({
         for (const m of st.monsters) {
           m.isMoving = false;
           if (m.hitFlash > 0) m.hitFlash = Math.max(0, m.hitFlash - dt);
+          if (m.slowTimer > 0) m.slowTimer = Math.max(0, m.slowTimer - dt);
           if (m.cooldownTimer > 0)
             m.cooldownTimer = Math.max(0, m.cooldownTimer - dt);
 
@@ -827,8 +950,13 @@ export function GameWorldCanvas({
           }
 
           const distToPlayer = Math.hypot(st.x - m.x, st.y - m.y);
+          const sneakAggroMult = st.isSneaking
+            ? Math.max(0.35, 0.65 - p.agiStat * 0.01)
+            : 1;
           const effectiveAggro =
-            m.archetype.aggroRadius * p.derivedStats.aggroMultiplier;
+            m.archetype.aggroRadius *
+            p.derivedStats.aggroMultiplier *
+            sneakAggroMult;
 
           // Wind-up state
           if (m.windupTimer > 0) {
@@ -882,8 +1010,9 @@ export function GameWorldCanvas({
               const dx = st.x - m.x;
               const dy = st.y - m.y;
               const len = Math.hypot(dx, dy) || 1;
-              const mx = m.x + (dx / len) * m.archetype.speed * dt;
-              const my = m.y + (dy / len) * m.archetype.speed * dt;
+              const slowMult = m.slowTimer > 0 ? 0.55 : 1;
+              const mx = m.x + (dx / len) * m.archetype.speed * slowMult * dt;
+              const my = m.y + (dy / len) * m.archetype.speed * slowMult * dt;
               if (canStandAt(zone, mx, m.y, 0)) m.x = mx;
               if (canStandAt(zone, m.x, my, 0)) m.y = my;
               m.isMoving = true;
@@ -1013,6 +1142,81 @@ export function GameWorldCanvas({
               if (canStandAt(zone, nx, actor.y, 0)) actor.x = nx;
               if (canStandAt(zone, actor.x, ny, 0)) actor.y = ny;
             }
+          }
+        }
+      }
+
+      // Guards Patrol (Towns) & Faction Skirmishes (Wilderness)
+      if (!p.isModalOpen && st.guards.length > 0) {
+        for (const g of st.guards) {
+          if (g.cooldown > 0) g.cooldown = Math.max(0, g.cooldown - dt);
+
+          if (g.isWildernessPatrol) {
+            // Skirmish: fight nearest living monster within 160px
+            let targetM: ActiveMonster | null = null;
+            let bestD = 160;
+            for (const m of st.monsters) {
+              if (m.hp <= 0) continue;
+              const d = Math.hypot(m.x - g.x, m.y - g.y);
+              if (d < bestD) {
+                bestD = d;
+                targetM = m;
+              }
+            }
+            if (targetM) {
+              if (bestD > 26) {
+                const nx = g.x + ((targetM.x - g.x) / bestD) * 76 * dt;
+                const ny = g.y + ((targetM.y - g.y) / bestD) * 76 * dt;
+                if (canStandAt(zone, nx, g.y, 0)) g.x = nx;
+                if (canStandAt(zone, g.x, ny, 0)) g.y = ny;
+              } else if (g.cooldown <= 0) {
+                g.cooldown = 1.1;
+                const wasAlive = targetM.hp > 0;
+                damageMonster(targetM, 14, false, 35, 0);
+                if (wasAlive && targetM.hp <= 0) {
+                  p.onSkirmishAssist();
+                }
+              }
+              continue;
+            }
+          } else if (p.hostileGuards) {
+            // Town Guard chases & arrests criminal player
+            const dToP = Math.hypot(st.x - g.x, st.y - g.y);
+            if (dToP < 220) {
+              if (dToP > 24) {
+                const nx = g.x + ((st.x - g.x) / dToP) * 95 * dt;
+                const ny = g.y + ((st.y - g.y) / dToP) * 95 * dt;
+                if (canStandAt(zone, nx, g.y, 0)) g.x = nx;
+                if (canStandAt(zone, g.x, ny, 0)) g.y = ny;
+              } else if (g.cooldown <= 0) {
+                g.cooldown = 1.0;
+                st.feedbacks.push({
+                  x: st.x,
+                  y: st.y - 24,
+                  text: 'HALT! -12',
+                  color: '#8B2635',
+                  life: 0.8,
+                });
+                p.onSentToJail();
+              }
+              continue;
+            }
+          }
+
+          // Standard Patrol
+          g.patrolTimer -= dt;
+          if (g.patrolTimer <= 0) {
+            g.patrolAngle = Math.random() * Math.PI * 2;
+            g.patrolTimer = 2 + Math.random() * 2;
+          }
+          const nx = g.x + Math.cos(g.patrolAngle) * 32 * dt;
+          const ny = g.y + Math.sin(g.patrolAngle) * 32 * dt;
+          if (
+            Math.hypot(nx - g.spawnX, ny - g.spawnY) < 65 &&
+            canStandAt(zone, nx, ny, 0)
+          ) {
+            g.x = nx;
+            g.y = ny;
           }
         }
       }
@@ -1171,6 +1375,7 @@ export function GameWorldCanvas({
         type Renderable =
           | { kind: 'entity'; y: number; entity: WorldEntity }
           | { kind: 'monster'; y: number; monster: ActiveMonster }
+          | { kind: 'guard'; y: number; guard: GuardActor }
           | { kind: 'companion'; y: number; actor: CompanionActor; comp: CompanionState }
           | { kind: 'player'; y: number };
 
@@ -1196,6 +1401,11 @@ export function GameWorldCanvas({
               y: monster.y,
               monster,
             })),
+          ...st.guards.map((guard) => ({
+            kind: 'guard' as const,
+            y: guard.y,
+            guard,
+          })),
           ...companionRenderables,
           { kind: 'player' as const, y: st.y },
         ];
@@ -1212,6 +1422,16 @@ export function GameWorldCanvas({
               now,
               item.entity.id === nearestId,
               st.hitFlashes.has(item.entity.id)
+            );
+          } else if (item.kind === 'guard') {
+            const isNight = p.worldHour >= 19 || p.worldHour < 6;
+            drawTownGuard(
+              ctx,
+              item.guard.x,
+              item.guard.y,
+              isNight && !item.guard.isWildernessPatrol,
+              !item.guard.isWildernessPatrol && p.hostileGuards,
+              now
             );
           } else if (item.kind === 'companion') {
             drawCompanion(
@@ -1260,6 +1480,10 @@ export function GameWorldCanvas({
                 race: p.race,
                 attackProgress,
                 equippedTool: p.equippedTool,
+                bodyArmorTier: p.derivedStats.bodyArmorTier,
+                hasShield: p.derivedStats.hasShield,
+                weaponEnchantment: p.derivedStats.weaponEnchantment,
+                isSneaking: st.isSneaking,
               },
               now
             );

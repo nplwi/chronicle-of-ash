@@ -122,6 +122,7 @@ export function GameHud({ slot }: GameHudProps) {
   const [drawerTab, setDrawerTab] = useState<DrawerTab>(null);
   const [mapOpen, setMapOpen] = useState(false);
   const [inCombat, setInCombat] = useState(false);
+  const [isSneaking, setIsSneaking] = useState(false);
   const [sfxMuted, setSfxMuted] = useState(() => sfxEngine.isMuted());
   const [bgmMuted, setBgmMuted] = useState(() => bgmEngine.isMuted());
 
@@ -391,8 +392,42 @@ export function GameHud({ slot }: GameHudProps) {
         }
         worldHour={worldState.hour}
         weather={worldState.weather}
+        hostileGuards={character.reputation.infamy >= 10}
+        agiStat={character.stats.agi}
         isModalOpen={Boolean(activeEntity) || Boolean(drawerTab) || mapOpen}
         onCombatStateChange={setInCombat}
+        onSneakChange={setIsSneaking}
+        onSentToJail={() => {
+          void updateSlot((s) => ({
+            ...s,
+            worldState: {
+              ...s.worldState,
+              currentLocationId: 'town_jail',
+            },
+            chronicles: [
+              {
+                id: `chronicle-${s.slotId}-jailed-${Date.now()}`,
+                day: s.worldState.day,
+                hour: s.worldState.hour,
+                locationId: 'town_jail',
+                category: 'milestone' as const,
+                text: 'Apprehended by Town Guards and thrown into Ashford Town Jail!',
+              },
+              ...s.chronicles,
+            ].slice(0, 100),
+          }));
+        }}
+        onSkirmishAssist={() => {
+          sfxEngine.playCoin();
+          void applyOutcome({
+            goldDelta: 6,
+            renownDelta: 2,
+            xpDelta: 15,
+            category: 'combat',
+            chronicleText:
+              'Assisted an overland Guard Patrol in a wilderness skirmish (+6g, +2 Renown).',
+          });
+        }}
         onInteractEntity={(entity) => setActiveEntity(entity)}
         onStrikeEntity={handleStrikeEntity}
         onNearbyEntityChange={setNearbyEntity}
@@ -675,6 +710,13 @@ export function GameHud({ slot }: GameHudProps) {
           <strong className="text-[#1E1B18]">SPACE</strong>: Jump{' '}
           <span className="text-[#C8BFA8]">|</span>{' '}
           <strong className="text-[#1E1B18]">CLICK/J</strong>: Strike{' '}
+          <span className="text-[#C8BFA8]">|</span>{' '}
+          <strong className="text-[#1E1B18]">SHIFT</strong>: Sneak{' '}
+          {isSneaking && (
+            <span className="border border-[#3A5A40] bg-[#3A5A40] px-1 text-[10px] text-[#F4EFE6]">
+              ON
+            </span>
+          )}{' '}
           <span className="text-[#C8BFA8]">|</span>{' '}
           <strong className="text-[#1E1B18]">1-4</strong>: Skills/Items{' '}
           <span className="text-[#C8BFA8]">|</span>{' '}

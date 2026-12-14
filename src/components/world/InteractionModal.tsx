@@ -5,6 +5,8 @@ import { ITEM_TEMPLATES } from '../../core/data/items';
 import {
   CRAFTING_RECIPES,
   craftRecipe,
+  ENCHANTMENT_INFO,
+  enchantItemWithCore,
   repairGearItem,
 } from '../../core/engine/craftingEngine';
 import {
@@ -81,6 +83,8 @@ export function InteractionModal({
 }: InteractionModalProps) {
   const [travelNotice, setTravelNotice] = useState<string | null>(null);
   const [stallPriceInput, setStallPriceInput] = useState<number>(15);
+  const [benchTab, setBenchTab] = useState<'craft' | 'enchant'>('craft');
+  const [crimeResult, setCrimeResult] = useState<string | null>(null);
 
   if (!entity) return null;
 
@@ -105,6 +109,12 @@ export function InteractionModal({
     inventory.items
       .filter((i) => i.templateId === tplId)
       .reduce((s, i) => s + i.quantity, 0);
+
+  const isClosedHours =
+    (worldState.hour < 7 || worldState.hour >= 19) &&
+    currentCityId !== 'shadowport';
+  const monsterCoresCount = countTemplate('monster_core');
+  const enchantableGear = inventory.items.filter((i) => Boolean(i.equipSlot));
 
   const captainQuest = character.trainingQuests?.captain_combat ?? {
     stage: 0,
@@ -184,6 +194,239 @@ export function InteractionModal({
 
         {/* Body */}
         <div className="space-y-3 p-5 text-sm">
+          {entity.kind === 'locked_chest' && (
+            <div className="space-y-3">
+              <p className="text-xs text-[#5C5346]">
+                A heavy brass-bound strongbox. Attempting to pick the lock
+                tests your AGI ({character.stats.agi}), DEX ({character.stats.dex}),
+                and Stealth (Lv.{character.skills.stealth?.level ?? 0}).
+              </p>
+              {crimeResult && (
+                <div className="border border-[#8B2635] bg-[#8B2635]/10 p-2 text-xs text-[#8B2635]">
+                  {crimeResult}
+                </div>
+              )}
+              <button
+                type="button"
+                disabled={stamina < 8}
+                onClick={async () => {
+                  const chance = Math.min(
+                    90,
+                    28 +
+                      character.stats.agi * 2 +
+                      character.stats.dex * 2 +
+                      (character.skills.stealth?.level ?? 0) * 4
+                  );
+                  if (Math.random() * 100 < chance) {
+                    const lootGold = 18 + Math.floor(Math.random() * 23);
+                    sfxEngine.playCoin();
+                    await runAndClose({
+                      hoursCost: 1,
+                      staminaDelta: -8,
+                      goldDelta: lootGold,
+                      xpDelta: 18,
+                      skillGrant: { id: 'stealth', name: 'Stealth', xp: 15 },
+                      category: 'labor',
+                      chronicleText: `Lockpicked a strongbox and stole ${lootGold}g!`,
+                    });
+                  } else {
+                    await onUpdateSlot((s) => ({
+                      ...s,
+                      character: {
+                        ...s.character,
+                        reputation: {
+                          ...s.character.reputation,
+                          infamy: s.character.reputation.infamy + 15,
+                        },
+                      },
+                      chronicles: [
+                        {
+                          id: `chronicle-${s.slotId}-crime-${Date.now()}`,
+                          day: s.worldState.day,
+                          hour: s.worldState.hour,
+                          locationId: s.worldState.currentLocationId,
+                          category: 'milestone' as const,
+                          text: 'Caught lockpicking a strongbox! Infamy +15 — Town Guards are hostile!',
+                        },
+                        ...s.chronicles,
+                      ].slice(0, 100),
+                    }));
+                    setCrimeResult(
+                      'Lock snapped! Guards spotted you (+15 Infamy)!'
+                    );
+                  }
+                }}
+                className="w-full border border-[#8B2635] bg-[#8B2635] px-4 py-2 text-xs font-semibold uppercase tracking-wider text-[#F4EFE6] hover:bg-[#721E2A] disabled:opacity-45"
+              >
+                Pick Lock (-8 STA)
+              </button>
+            </div>
+          )}
+
+          {entity.kind === 'jail_rocks' && (
+            <div className="space-y-3">
+              <p className="text-xs text-[#5C5346]">
+                Current Infamy:{' '}
+                <strong className="font-mono text-[#8B2635]">
+                  {character.reputation.infamy}
+                </strong>
+                . Break quarry stone to work off your sentence. Reaching 0
+                Infamy grants release.
+              </p>
+              <button
+                type="button"
+                disabled={stamina < 10}
+                onClick={async () => {
+                  await onUpdateSlot((s) => {
+                    const nextInfamy = Math.max(
+                      0,
+                      s.character.reputation.infamy - 5
+                    );
+                    const freed = nextInfamy === 0;
+                    return {
+                      ...s,
+                      worldState: {
+                        ...s.worldState,
+                        hour: (s.worldState.hour + 2) % 24,
+                        currentLocationId: freed
+                          ? 'ashford_outskirts'
+                          : 'town_jail',
+                      },
+                      character: {
+                        ...s.character,
+                        vitals: {
+                          ...s.character.vitals,
+                          stamina: Math.max(0, s.character.vitals.stamina - 10),
+                        },
+                        reputation: {
+                          ...s.character.reputation,
+                          infamy: nextInfamy,
+                        },
+                      },
+                      chronicles: [
+                        {
+                          id: `chronicle-${s.slotId}-jailrock-${Date.now()}`,
+                          day: s.worldState.day,
+                          hour: s.worldState.hour,
+                          locationId: s.worldState.currentLocationId,
+                          category: 'labor' as const,
+                          text: freed
+                            ? 'Finished prison labor and walked free into Ashford Outskirts.'
+                            : `Broke quarry stone in Town Jail (Infamy reduced to ${nextInfamy}).`,
+                        },
+                        ...s.chronicles,
+                      ].slice(0, 100),
+                    };
+                  });
+                  onClose();
+                }}
+                className="w-full border border-[#3A5A40] bg-[#3A5A40] px-4 py-2 text-xs font-semibold uppercase tracking-wider text-[#F4EFE6] hover:bg-[#2F4A34] disabled:opacity-45"
+              >
+                Break Quarry Stone (-10 STA, -5 Infamy)
+              </button>
+            </div>
+          )}
+
+          {entity.kind === 'jail_warden' && (
+            <div className="space-y-3">
+              {(() => {
+                const bail = 30 + character.reputation.infamy * 2;
+                return (
+                  <>
+                    <p className="text-xs text-[#5C5346]">
+                      &ldquo;Pay {bail}g bail and we&apos;ll wipe your slate
+                      clean. Otherwise, get back to breaking rocks.&rdquo;
+                    </p>
+                    <button
+                      type="button"
+                      disabled={inventory.gold < bail}
+                      onClick={async () => {
+                        sfxEngine.playCoin();
+                        await onUpdateSlot((s) => ({
+                          ...s,
+                          worldState: {
+                            ...s.worldState,
+                            currentLocationId: 'ashford_outskirts',
+                          },
+                          character: {
+                            ...s.character,
+                            reputation: {
+                              ...s.character.reputation,
+                              infamy: 0,
+                            },
+                          },
+                          inventory: {
+                            ...s.inventory,
+                            gold: s.inventory.gold - bail,
+                          },
+                          chronicles: [
+                            {
+                              id: `chronicle-${s.slotId}-bail-${Date.now()}`,
+                              day: s.worldState.day,
+                              hour: s.worldState.hour,
+                              locationId: 'ashford_outskirts',
+                              category: 'market' as const,
+                              text: `Paid ${bail}g bail to Warden Hark and walked free.`,
+                            },
+                            ...s.chronicles,
+                          ].slice(0, 100),
+                        }));
+                        onClose();
+                      }}
+                      className="w-full border border-[#A67C37] bg-[#1E1B18] px-4 py-2 text-xs font-semibold uppercase tracking-wider text-[#F4EFE6] hover:bg-[#8B2635] disabled:opacity-45"
+                    >
+                      Pay Bail / Bribe ({bail}g)
+                    </button>
+                  </>
+                );
+              })()}
+            </div>
+          )}
+
+          {entity.kind === 'sewer_grate' && (
+            <div className="space-y-3">
+              <p className="text-xs text-[#5C5346]">
+                The rusted iron bars are loose enough to pry open into the
+                Ashford Sewers. Guards will remain hostile if your Infamy stays
+                high!
+              </p>
+              <button
+                type="button"
+                onClick={async () => {
+                  await onUpdateSlot((s) => ({
+                    ...s,
+                    worldState: {
+                      ...s.worldState,
+                      currentLocationId: 'ashford_sewers',
+                    },
+                    character: {
+                      ...s.character,
+                      reputation: {
+                        ...s.character.reputation,
+                        infamy: s.character.reputation.infamy + 5,
+                      },
+                    },
+                    chronicles: [
+                      {
+                        id: `chronicle-${s.slotId}-escape-${Date.now()}`,
+                        day: s.worldState.day,
+                        hour: s.worldState.hour,
+                        locationId: 'ashford_sewers',
+                        category: 'milestone' as const,
+                        text: 'Escaped Town Jail through the loose sewer grate (+5 Infamy)!',
+                      },
+                      ...s.chronicles,
+                    ].slice(0, 100),
+                  }));
+                  onClose();
+                }}
+                className="w-full border border-[#8B2635] bg-[#8B2635] px-4 py-2 text-xs font-semibold uppercase tracking-wider text-[#F4EFE6] hover:bg-[#721E2A]"
+              >
+                Escape into Ashford Sewers (+5 Infamy)
+              </button>
+            </div>
+          )}
+
           {entity.kind === 'storage_chest' && (
             <div className="space-y-3">
               {!prop.chestUnlocked ? (
@@ -519,21 +762,81 @@ export function InteractionModal({
           {(entity.kind === 'anvil' || entity.kind === 'alchemy_table') && (
             <div className="space-y-3">
               <div className="flex items-center justify-between border-b border-[#C8BFA8] pb-2 text-xs">
-                <span className="text-[#5C5346]">
-                  Skill Level:{' '}
-                  <strong className="font-mono text-[#1E1B18]">
-                    Lv.
-                    {entity.kind === 'anvil'
-                      ? character.skills.blacksmithing?.level ?? 0
-                      : character.skills.alchemy?.level ?? 0}
-                  </strong>
-                </span>
+                <div className="flex gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setBenchTab('craft')}
+                    className={`border px-2.5 py-1 text-xs font-semibold ${
+                      benchTab === 'craft'
+                        ? 'border-[#8B2635] bg-[#8B2635] text-[#F4EFE6]'
+                        : 'border-[#C8BFA8] bg-[#EAE2D3] text-[#1E1B18]'
+                    }`}
+                  >
+                    {entity.kind === 'anvil' ? 'Forge & Repair' : 'Brew'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBenchTab('enchant')}
+                    className={`border px-2.5 py-1 text-xs font-semibold ${
+                      benchTab === 'enchant'
+                        ? 'border-[#8B2635] bg-[#8B2635] text-[#F4EFE6]'
+                        : 'border-[#C8BFA8] bg-[#EAE2D3] text-[#1E1B18]'
+                    }`}
+                  >
+                    Enchant ({monsterCoresCount} Cores)
+                  </button>
+                </div>
                 <span className="font-mono text-[#5C5346]">
-                  DEX {character.stats.dex} (Quality Tier)
+                  DEX {character.stats.dex}
                 </span>
               </div>
 
-              <div className="space-y-2">
+              {benchTab === 'enchant' ? (
+                <div className="space-y-2.5">
+                  <p className="text-xs text-[#5C5346]">
+                    Socket a Monster Core into equipped or carried gear to
+                    imbue elemental power.
+                  </p>
+                  {enchantableGear.length === 0 ? (
+                    <p className="text-xs italic text-[#5C5346]">
+                      No equippable weapons or armor in pack.
+                    </p>
+                  ) : (
+                    <div className="max-h-[250px] space-y-2 overflow-y-auto pr-1">
+                      {enchantableGear.map((item) => (
+                        <div
+                          key={item.id}
+                          className="border border-[#C8BFA8] bg-[#EAE2D3]/70 p-2.5 text-xs"
+                        >
+                          <div className="font-semibold text-[#1E1B18]">
+                            {item.name}
+                          </div>
+                          <div className="mt-1.5 flex flex-wrap gap-1">
+                            {ENCHANTMENT_INFO.map((enc) => (
+                              <button
+                                key={enc.kind}
+                                type="button"
+                                disabled={monsterCoresCount < 1 || stamina < 10}
+                                title={enc.effect}
+                                onClick={() =>
+                                  onUpdateSlot((s) =>
+                                    enchantItemWithCore(s, item.id, enc.kind)
+                                  )
+                                }
+                                className="border border-[#A67C37] bg-[#F4EFE6] px-2 py-1 text-[10px] font-semibold hover:bg-[#8B2635] hover:text-[#F4EFE6] disabled:opacity-40"
+                              >
+                                {enc.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <>
+                  <div className="space-y-2">
                 {stationRecipes.map((rec) => {
                   const tpl = ITEM_TEMPLATES[rec.outputTemplateId];
                   const skillLvl =
@@ -598,11 +901,20 @@ export function InteractionModal({
                   </div>
                 </div>
               )}
+                </>
+              )}
             </div>
           )}
 
           {entity.kind === 'market' && (
             <div className="space-y-4">
+              {isClosedHours && (
+                <div className="border border-[#A67C37] bg-[#A67C37]/15 p-2.5 text-xs text-[#1E1B18]">
+                  <strong>Evening / Night Hours ({String(worldState.hour).padStart(2, '0')}:00):</strong>{' '}
+                  Merchants have left for the Tavern or bed. Return between 07:00
+                  and 19:00 (Shadowport stays open 24/7).
+                </div>
+              )}
               <div className="flex items-center justify-between border-b border-[#C8BFA8] pb-2 text-xs">
                 <span className="text-[#5C5346]">
                   Discount:{' '}
@@ -726,6 +1038,55 @@ export function InteractionModal({
                 className="w-full border border-[#1E1B18] bg-[#1E1B18] px-4 py-2 text-xs font-semibold uppercase tracking-wider text-[#F4EFE6] hover:border-[#8B2635] hover:bg-[#8B2635]"
               >
                 Thank the Watchman
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const chance = Math.min(
+                    85,
+                    22 +
+                      character.stats.agi * 2 +
+                      character.stats.dex * 1.5 +
+                      (character.skills.stealth?.level ?? 0) * 4
+                  );
+                  if (Math.random() * 100 < chance) {
+                    const stolen = 8 + Math.floor(Math.random() * 15);
+                    sfxEngine.playCoin();
+                    await runAndClose({
+                      goldDelta: stolen,
+                      xpDelta: 12,
+                      skillGrant: { id: 'stealth', name: 'Stealth', xp: 14 },
+                      category: 'labor',
+                      chronicleText: `Pickpocketed ${stolen}g from Watchman Bram without being seen!`,
+                    });
+                  } else {
+                    await onUpdateSlot((s) => ({
+                      ...s,
+                      character: {
+                        ...s.character,
+                        reputation: {
+                          ...s.character.reputation,
+                          infamy: s.character.reputation.infamy + 12,
+                        },
+                      },
+                      chronicles: [
+                        {
+                          id: `chronicle-${s.slotId}-pickfail-${Date.now()}`,
+                          day: s.worldState.day,
+                          hour: s.worldState.hour,
+                          locationId: s.worldState.currentLocationId,
+                          category: 'milestone' as const,
+                          text: 'Caught pickpocketing Watchman Bram! Infamy +12 — Town Guards are hostile!',
+                        },
+                        ...s.chronicles,
+                      ].slice(0, 100),
+                    }));
+                    onClose();
+                  }
+                }}
+                className="w-full border border-[#8B2635] bg-transparent px-4 py-1.5 text-xs font-semibold text-[#8B2635] hover:bg-[#8B2635] hover:text-[#F4EFE6]"
+              >
+                Pickpocket (Stealth Check)
               </button>
             </>
           )}

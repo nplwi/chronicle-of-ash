@@ -98,6 +98,8 @@ export type ToolKind =
 
 export type ItemQuality = 'Crude' | 'Standard' | 'Fine' | 'Masterwork';
 
+export type EnchantmentKind = 'fire' | 'frost' | 'lifesteal' | 'holy';
+
 export interface InventoryItem {
   id: string;
   templateId: string;
@@ -111,6 +113,7 @@ export interface InventoryItem {
   defense?: number;
   isTwoHanded?: boolean;
   quality?: ItemQuality;
+  enchantment?: EnchantmentKind;
   durability?: number;
   maxDurability?: number;
   teachesSkillId?: string;

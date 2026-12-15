@@ -49,6 +49,8 @@ import {
   performMetamorphosis,
   RACE_EVOLUTIONS,
 } from '../../core/world/raceEvolution';
+import { resolveNpcProfile } from '../../core/render/npcVisualProfiles';
+import { NpcPortraitCanvas } from '../hud/PixelPreviews';
 
 interface InteractionModalProps {
   entity: WorldEntity | null;
@@ -110,6 +112,7 @@ export function InteractionModal({
 
   if (!entity) return null;
 
+  const npcProfile = resolveNpcProfile(entity.id);
   const prop = getPropertyState(slot);
   const activeCompanions = slot.companions ?? [];
   const bounties = ensureBounties(slot);
@@ -197,12 +200,17 @@ export function InteractionModal({
     >
       <div className="parchment-surface brass-bezel ink-fade-in parchment-scroll max-h-[88vh] w-full max-w-lg overflow-y-auto">
         {/* Header */}
-        <div className="leather-binding flex items-center justify-between border-b border-[#7A5C29] px-5 py-3.5 text-[#F4EFE6]">
-          <div>
-            <h3 className="font-display text-base font-bold text-[#F4EFE6]">
-              {entity.name}
-            </h3>
-            <p className="text-xs italic text-[#C8BFA8]">{entity.subtitle}</p>
+        <div className="leather-binding flex items-center justify-between gap-3 border-b border-[#7A5C29] px-5 py-3.5 text-[#F4EFE6]">
+          <div className="flex items-center gap-3">
+            {npcProfile && <NpcPortraitCanvas profile={npcProfile} size={52} />}
+            <div>
+              <h3 className="font-display text-base font-bold text-[#F4EFE6]">
+                {npcProfile ? npcProfile.displayName : entity.name}
+              </h3>
+              <p className="text-xs italic text-[#C8BFA8]">
+                {npcProfile ? `${npcProfile.title} — ${entity.subtitle}` : entity.subtitle}
+              </p>
+            </div>
           </div>
           <button
             type="button"
@@ -1547,6 +1555,7 @@ export function InteractionModal({
                     const alreadyHired = activeCompanions.some(
                       (c) => c.role === tpl.role
                     );
+                    const compProfile = resolveNpcProfile(tpl.name);
                     return (
                       <button
                         key={tpl.role}
@@ -1562,16 +1571,21 @@ export function InteractionModal({
                             hireCompanion(s, tpl, shopDiscountPct)
                           );
                         }}
-                        className="w-full border border-[#C8BFA8] bg-[#EAE2D3] px-3 py-2 text-left text-xs hover:border-[#A67C37] disabled:opacity-45"
+                        className="flex w-full items-center gap-3 border border-[#C8BFA8] bg-[#EAE2D3] px-3 py-2 text-left text-xs hover:border-[#A67C37] disabled:opacity-45"
                       >
-                        <div className="flex justify-between font-semibold">
-                          <span>{tpl.name}</span>
-                          <span className="font-mono">
-                            {fee}g (+{tpl.dailyWage}g/day)
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-[#5C5346]">
-                          {tpl.description}
+                        {compProfile && (
+                          <NpcPortraitCanvas profile={compProfile} size={44} />
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex justify-between font-semibold text-[#1E1B18]">
+                            <span>{tpl.name}</span>
+                            <span className="font-mono text-[#8B2635]">
+                              {alreadyHired ? 'Hired' : `${fee}g (+${tpl.dailyWage}g/day)`}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-[#5C5346]">
+                            {tpl.description}
+                          </div>
                         </div>
                       </button>
                     );

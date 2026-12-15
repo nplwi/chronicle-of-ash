@@ -6,6 +6,11 @@ import type {
   ToolKind,
 } from '../types/saveSlot';
 import type { EntityKind } from '../world/ashfordMap';
+import {
+  resolveNpcProfile,
+  type NpcOutfitStyle,
+  type NpcVisualProfile,
+} from './npcVisualProfiles';
 
 export type FacingDir = 'down' | 'up' | 'left' | 'right';
 
@@ -428,52 +433,428 @@ export function drawChibiPlayer(
   }
 }
 
+const OUTFIT_COLORS: Record<
+  NpcOutfitStyle,
+  { main: string; shade: string; trim: string }
+> = {
+  plate_knight: { main: '#8E949E', shade: '#59606B', trim: '#D49B4B' },
+  leather_ranger: { main: '#3D7A52', shade: '#244D32', trim: '#8C5E3C' },
+  scholar_robe: { main: '#3B598A', shade: '#23385C', trim: '#D49B4B' },
+  blacksmith_apron: { main: '#6E452B', shade: '#472B1A', trim: '#7A7470' },
+  tavern_keeper: { main: '#A6423B', shade: '#6E2621', trim: '#F4EFE6' },
+  merchant_vest: { main: '#8C6239', shade: '#593C20', trim: '#D49B4B' },
+  occult_cloak: { main: '#4A2545', shade: '#2B1328', trim: '#A62C3B' },
+};
+
+const namedNpcCache = new Map<string, HTMLCanvasElement>();
+const portraitCache = new Map<string, HTMLCanvasElement>();
+
+function bakeOffscreen(
+  w: number,
+  h: number,
+  draw: (ctx: CanvasRenderingContext2D) => void
+): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    ctx.imageSmoothingEnabled = false;
+    draw(ctx);
+  }
+  return c;
+}
+
+function getBakedNamedNpc(
+  profile: NpcVisualProfile,
+  step: 0 | 1
+): HTMLCanvasElement {
+  const key = `npc:${profile.id}:${step}`;
+  const cached = namedNpcCache.get(key);
+  if (cached) return cached;
+
+  const baked = bakeOffscreen(32, 34, (ctx) => {
+    const cx = 16;
+    const baseY = 25;
+    const outfit = OUTFIT_COLORS[profile.outfitStyle];
+    const isFemale = profile.gender === 'female';
+    const isDwarf = profile.race === 'dwarf';
+    const bw = isDwarf ? 12 : isFemale ? 9 : 11;
+    const bx = cx - Math.floor(bw / 2);
+
+    // Legs / Boots with walk stride
+    const lOff = step === 1 ? -1 : 0;
+    const rOff = step === 1 ? 1 : 0;
+    ctx.fillStyle = '#241C18';
+    ctx.fillRect(cx - 5, baseY + 1 + lOff, 4, 6);
+    ctx.fillRect(cx + 1, baseY + 1 + rOff, 4, 6);
+    ctx.fillStyle = '#3B2B22';
+    ctx.fillRect(cx - 4, baseY + 2 + lOff, 2, 4);
+    ctx.fillRect(cx + 2, baseY + 2 + rOff, 2, 4);
+
+    // Outfit / Tunic / Robe
+    const tunicH =
+      profile.outfitStyle === 'scholar_robe' ||
+      profile.outfitStyle === 'occult_cloak'
+        ? 12
+        : 10;
+    ctx.fillStyle = '#241C18';
+    ctx.fillRect(bx - 1, baseY - 9, bw + 2, tunicH + 1);
+    ctx.fillStyle = outfit.shade;
+    ctx.fillRect(bx, baseY - 8, bw, tunicH - 1);
+    ctx.fillStyle = outfit.main;
+    ctx.fillRect(bx, baseY - 8, bw, 6);
+    // Belt / Trim / Apron
+    ctx.fillStyle = outfit.trim;
+    ctx.fillRect(bx, baseY - 2, bw, 2);
+    if (profile.outfitStyle === 'blacksmith_apron') {
+      ctx.fillStyle = '#472B1A';
+      ctx.fillRect(cx - 3, baseY - 7, 6, 9);
+    }
+
+    // Head
+    const hx = cx - 6;
+    const hy = baseY - 20;
+    ctx.fillStyle = '#241C18';
+    ctx.fillRect(hx - 1, hy - 1, 14, 13);
+    ctx.fillStyle = profile.skinShade;
+    ctx.fillRect(hx, hy, 12, 11);
+    ctx.fillStyle = profile.skinTone;
+    ctx.fillRect(hx, hy, 12, 9);
+
+    // Pointed Elf Ears
+    if (profile.race === 'elf') {
+      ctx.fillStyle = '#241C18';
+      ctx.fillRect(hx - 3, hy + 4, 3, 3);
+      ctx.fillRect(hx + 12, hy + 4, 3, 3);
+      ctx.fillStyle = profile.skinTone;
+      ctx.fillRect(hx - 2, hy + 5, 2, 1);
+      ctx.fillRect(hx + 12, hy + 5, 2, 1);
+    }
+
+    // Hair Styles
+    if (profile.hairStyle === 'hooded') {
+      ctx.fillStyle = '#241C18';
+      ctx.fillRect(hx - 2, hy - 3, 16, 12);
+      ctx.fillStyle = outfit.main;
+      ctx.fillRect(hx - 1, hy - 2, 14, 10);
+      ctx.fillStyle = '#241C18';
+      ctx.fillRect(hx + 1, hy + 3, 10, 7);
+      ctx.fillStyle = profile.skinTone;
+      ctx.fillRect(hx + 2, hy + 4, 8, 6);
+    } else {
+      ctx.fillStyle = '#241C18';
+      ctx.fillRect(hx - 1, hy - 2, 14, 6);
+      ctx.fillStyle = profile.hairColor;
+      ctx.fillRect(hx, hy - 1, 12, 5);
+      ctx.fillStyle = profile.hairLight;
+      ctx.fillRect(hx + 2, hy, 7, 2);
+
+      if (profile.hairStyle === 'long_flowing') {
+        ctx.fillStyle = profile.hairColor;
+        ctx.fillRect(hx - 2, hy + 1, 3, 12);
+        ctx.fillRect(hx + 11, hy + 1, 3, 12);
+      } else if (profile.hairStyle === 'braided') {
+        ctx.fillStyle = profile.hairColor;
+        ctx.fillRect(hx - 1, hy + 3, 2, 10);
+        ctx.fillRect(hx + 11, hy + 3, 2, 10);
+        if (profile.gender === 'male') {
+          // Thick Dwarven braided beard
+          ctx.fillStyle = '#241C18';
+          ctx.fillRect(cx - 4, hy + 8, 8, 7);
+          ctx.fillStyle = profile.hairColor;
+          ctx.fillRect(cx - 3, hy + 8, 6, 6);
+          ctx.fillStyle = '#D49B4B';
+          ctx.fillRect(cx - 2, hy + 12, 4, 2);
+        }
+      } else if (profile.hairStyle === 'ponytail') {
+        ctx.fillStyle = profile.hairColor;
+        ctx.fillRect(hx + 10, hy + 2, 4, 8);
+      } else if (profile.hairStyle === 'bald_beard') {
+        ctx.fillStyle = profile.skinTone;
+        ctx.fillRect(hx + 2, hy - 1, 8, 3);
+        ctx.fillStyle = profile.hairColor;
+        ctx.fillRect(cx - 4, hy + 8, 8, 5);
+      }
+    }
+
+    // Eyes + Gender framing
+    ctx.fillStyle = profile.eyeColor;
+    ctx.fillRect(cx - 4, hy + 5, 2, 3);
+    ctx.fillRect(cx + 2, hy + 5, 2, 3);
+    ctx.fillStyle = '#FFFDF5';
+    ctx.fillRect(cx - 4, hy + 5, 1, 1);
+    ctx.fillRect(cx + 2, hy + 5, 1, 1);
+    if (isFemale) {
+      ctx.fillStyle = '#E89B9B';
+      ctx.fillRect(cx - 5, hy + 8, 2, 1);
+      ctx.fillRect(cx + 3, hy + 8, 2, 1);
+    }
+
+    // Accessories
+    if (profile.accessory === 'eyepatch') {
+      ctx.fillStyle = '#241C18';
+      ctx.fillRect(cx + 1, hy + 4, 4, 4);
+      ctx.fillRect(cx - 5, hy + 3, 10, 1);
+    } else if (profile.accessory === 'glasses') {
+      ctx.fillStyle = '#D49B4B';
+      ctx.fillRect(cx - 5, hy + 5, 4, 3);
+      ctx.fillRect(cx + 1, hy + 5, 4, 3);
+      ctx.fillRect(cx - 1, hy + 6, 2, 1);
+    } else if (profile.accessory === 'circlet') {
+      ctx.fillStyle = '#F7BA4F';
+      ctx.fillRect(hx + 1, hy + 1, 10, 2);
+      ctx.fillStyle = '#E66B27';
+      ctx.fillRect(cx - 1, hy + 1, 2, 2);
+    } else if (profile.accessory === 'scarf') {
+      ctx.fillStyle = '#A62C3B';
+      ctx.fillRect(cx - 5, baseY - 9, 10, 3);
+    } else if (profile.accessory === 'horned_helm') {
+      ctx.fillStyle = '#8E949E';
+      ctx.fillRect(hx, hy - 2, 12, 4);
+      ctx.fillStyle = '#EFE6D5';
+      ctx.fillRect(hx - 2, hy - 4, 3, 4);
+      ctx.fillRect(hx + 11, hy - 4, 3, 4);
+    }
+
+    // Held Item
+    if (profile.heldItem === 'tower_shield') {
+      ctx.fillStyle = '#241C18';
+      ctx.fillRect(cx - 10, baseY - 9, 7, 11);
+      ctx.fillStyle = '#8E949E';
+      ctx.fillRect(cx - 9, baseY - 8, 5, 9);
+      ctx.fillStyle = '#D49B4B';
+      ctx.fillRect(cx - 7, baseY - 5, 2, 3);
+    } else if (profile.heldItem === 'greatsword') {
+      ctx.fillStyle = '#241C18';
+      ctx.fillRect(cx + 6, baseY - 17, 4, 16);
+      ctx.fillStyle = '#E6E2D8';
+      ctx.fillRect(cx + 7, baseY - 16, 2, 12);
+      ctx.fillStyle = '#D49B4B';
+      ctx.fillRect(cx + 5, baseY - 5, 6, 2);
+    } else if (profile.heldItem === 'longbow') {
+      ctx.fillStyle = '#754C2E';
+      ctx.fillRect(cx + 6, baseY - 14, 2, 14);
+      ctx.fillStyle = '#F4EFE6';
+      ctx.fillRect(cx + 5, baseY - 13, 1, 12);
+    } else if (profile.heldItem === 'arcane_staff') {
+      ctx.fillStyle = '#6E452B';
+      ctx.fillRect(cx + 6, baseY - 16, 2, 16);
+      ctx.fillStyle = '#E66B27';
+      ctx.fillRect(cx + 5, baseY - 19, 4, 4);
+      ctx.fillStyle = '#F7D046';
+      ctx.fillRect(cx + 6, baseY - 18, 2, 2);
+    } else if (profile.heldItem === 'forging_hammer') {
+      ctx.fillStyle = '#754C2E';
+      ctx.fillRect(cx + 6, baseY - 12, 2, 12);
+      ctx.fillStyle = '#241C18';
+      ctx.fillRect(cx + 4, baseY - 15, 7, 5);
+      ctx.fillStyle = '#9E9990';
+      ctx.fillRect(cx + 5, baseY - 14, 5, 3);
+    } else if (profile.heldItem === 'ledger_book') {
+      ctx.fillStyle = '#241C18';
+      ctx.fillRect(cx + 4, baseY - 8, 7, 8);
+      ctx.fillStyle = '#8B2635';
+      ctx.fillRect(cx + 5, baseY - 7, 5, 6);
+      ctx.fillStyle = '#F4EFE6';
+      ctx.fillRect(cx + 6, baseY - 6, 3, 4);
+    }
+  });
+
+  namedNpcCache.set(key, baked);
+  return baked;
+}
+
+function getBakedNpcPortrait(profile: NpcVisualProfile): HTMLCanvasElement {
+  const key = `portrait:${profile.id}`;
+  const cached = portraitCache.get(key);
+  if (cached) return cached;
+
+  const baked = bakeOffscreen(32, 32, (ctx) => {
+    const outfit = OUTFIT_COLORS[profile.outfitStyle];
+    const isFemale = profile.gender === 'female';
+
+    // Warm parchment/oak vignette background
+    ctx.fillStyle = '#2D241E';
+    ctx.fillRect(0, 0, 32, 32);
+    ctx.fillStyle = '#3E3229';
+    ctx.fillRect(2, 2, 28, 28);
+
+    // Shoulders & Outfit
+    ctx.fillStyle = '#241C18';
+    ctx.fillRect(4, 21, 24, 11);
+    ctx.fillStyle = outfit.shade;
+    ctx.fillRect(5, 22, 22, 10);
+    ctx.fillStyle = outfit.main;
+    ctx.fillRect(6, 22, 20, 7);
+    ctx.fillStyle = outfit.trim;
+    ctx.fillRect(10, 22, 12, 3);
+
+    // Neck & Head
+    ctx.fillStyle = profile.skinShade;
+    ctx.fillRect(13, 18, 6, 5);
+    ctx.fillStyle = '#241C18';
+    ctx.fillRect(8, 5, 16, 16);
+    ctx.fillStyle = profile.skinShade;
+    ctx.fillRect(9, 6, 14, 14);
+    ctx.fillStyle = profile.skinTone;
+    ctx.fillRect(9, 6, 14, 11);
+
+    // Elf ears
+    if (profile.race === 'elf') {
+      ctx.fillStyle = '#241C18';
+      ctx.fillRect(5, 10, 4, 4);
+      ctx.fillRect(23, 10, 4, 4);
+      ctx.fillStyle = profile.skinTone;
+      ctx.fillRect(6, 11, 3, 2);
+      ctx.fillRect(23, 11, 3, 2);
+    }
+
+    // Hair
+    if (profile.hairStyle === 'hooded') {
+      ctx.fillStyle = '#241C18';
+      ctx.fillRect(6, 3, 20, 15);
+      ctx.fillStyle = outfit.main;
+      ctx.fillRect(7, 4, 18, 13);
+      ctx.fillStyle = profile.skinTone;
+      ctx.fillRect(10, 9, 12, 10);
+    } else {
+      ctx.fillStyle = '#241C18';
+      ctx.fillRect(8, 3, 16, 7);
+      ctx.fillStyle = profile.hairColor;
+      ctx.fillRect(9, 4, 14, 6);
+      ctx.fillStyle = profile.hairLight;
+      ctx.fillRect(11, 5, 9, 2);
+
+      if (profile.hairStyle === 'long_flowing') {
+        ctx.fillStyle = profile.hairColor;
+        ctx.fillRect(7, 8, 3, 15);
+        ctx.fillRect(22, 8, 3, 15);
+      } else if (profile.hairStyle === 'braided') {
+        ctx.fillStyle = profile.hairColor;
+        ctx.fillRect(7, 9, 2, 13);
+        ctx.fillRect(23, 9, 2, 13);
+        if (profile.gender === 'male') {
+          ctx.fillStyle = profile.hairColor;
+          ctx.fillRect(11, 17, 10, 8);
+          ctx.fillStyle = '#D49B4B';
+          ctx.fillRect(14, 22, 4, 2);
+        }
+      } else if (profile.hairStyle === 'bald_beard') {
+        ctx.fillStyle = profile.skinTone;
+        ctx.fillRect(11, 4, 10, 4);
+        ctx.fillStyle = profile.hairColor;
+        ctx.fillRect(10, 17, 12, 7);
+      }
+    }
+
+    // Eyes & expression
+    ctx.fillStyle = profile.eyeColor;
+    ctx.fillRect(11, 12, 3, 3);
+    ctx.fillRect(18, 12, 3, 3);
+    ctx.fillStyle = '#FFFDF5';
+    ctx.fillRect(11, 12, 1, 1);
+    ctx.fillRect(18, 12, 1, 1);
+    if (isFemale) {
+      ctx.fillStyle = '#E89B9B';
+      ctx.fillRect(10, 15, 3, 1);
+      ctx.fillRect(19, 15, 3, 1);
+    }
+
+    // Accessories
+    if (profile.accessory === 'eyepatch') {
+      ctx.fillStyle = '#241C18';
+      ctx.fillRect(17, 11, 5, 4);
+      ctx.fillRect(9, 10, 14, 1);
+    } else if (profile.accessory === 'glasses') {
+      ctx.fillStyle = '#D49B4B';
+      ctx.fillRect(10, 12, 5, 3);
+      ctx.fillRect(17, 12, 5, 3);
+      ctx.fillRect(15, 13, 2, 1);
+    } else if (profile.accessory === 'circlet') {
+      ctx.fillStyle = '#F7BA4F';
+      ctx.fillRect(9, 7, 14, 2);
+      ctx.fillStyle = '#E66B27';
+      ctx.fillRect(15, 7, 2, 2);
+    } else if (profile.accessory === 'horned_helm') {
+      ctx.fillStyle = '#8E949E';
+      ctx.fillRect(8, 4, 16, 4);
+      ctx.fillStyle = '#EFE6D5';
+      ctx.fillRect(5, 2, 4, 5);
+      ctx.fillRect(23, 2, 4, 5);
+    }
+  });
+
+  portraitCache.set(key, baked);
+  return baked;
+}
+
+export function drawNamedNpcPortrait(
+  ctx: CanvasRenderingContext2D,
+  profile: NpcVisualProfile,
+  size: number
+) {
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(getBakedNpcPortrait(profile), 0, 0, size, size);
+}
+
 export function drawChibiNpc(
   ctx: CanvasRenderingContext2D,
   kind: EntityKind,
   cx: number,
   cy: number,
   timeMs: number,
-  isHighlighted: boolean
+  isHighlighted: boolean,
+  entityId?: string
 ) {
-  const palette =
-    kind === 'scholar'
-      ? {
-          skin: '#F0C8A0',
-          skinShade: '#D1A075',
-          hair: '#D9D1C7',
-          hairLight: '#FFFDF5',
-          tunic: '#3B6291',
-          tunicShade: '#243F61',
-        }
-      : kind === 'trainer_captain' || kind === 'jail_warden'
+  const named = entityId ? resolveNpcProfile(entityId) : null;
+  if (named) {
+    ctx.fillStyle = 'rgba(24, 18, 14, 0.36)';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + 7, 9, 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    const img = getBakedNamedNpc(named, 0);
+    ctx.drawImage(img, Math.round(cx - 16), Math.round(cy - 26));
+  } else {
+    const palette =
+      kind === 'scholar'
         ? {
-            skin: '#E6B58E',
-            skinShade: '#C28D65',
-            hair: '#4B3626',
-            hairLight: '#6E5039',
-            tunic: '#8B2635',
-            tunicShade: '#5C1620',
+            skin: '#F0C8A0',
+            skinShade: '#D1A075',
+            hair: '#D9D1C7',
+            hairLight: '#FFFDF5',
+            tunic: '#3B6291',
+            tunicShade: '#243F61',
           }
-        : kind === 'trainer_smith'
+        : kind === 'trainer_captain' || kind === 'jail_warden'
           ? {
               skin: '#E6B58E',
               skinShade: '#C28D65',
-              hair: '#A6562E',
-              hairLight: '#CC7345',
-              tunic: '#6B655E',
-              tunicShade: '#45403B',
+              hair: '#4B3626',
+              hairLight: '#6E5039',
+              tunic: '#8B2635',
+              tunicShade: '#5C1620',
             }
-          : {
-              skin: '#F0C8A0',
-              skinShade: '#D1A075',
-              hair: '#6E492F',
-              hairLight: '#8F6342',
-              tunic: '#4B8B4E',
-              tunicShade: '#316134',
-            };
+          : kind === 'trainer_smith'
+            ? {
+                skin: '#E6B58E',
+                skinShade: '#C28D65',
+                hair: '#A6562E',
+                hairLight: '#CC7345',
+                tunic: '#6B655E',
+                tunicShade: '#45403B',
+              }
+            : {
+                skin: '#F0C8A0',
+                skinShade: '#D1A075',
+                hair: '#6E492F',
+                hairLight: '#8F6342',
+                tunic: '#4B8B4E',
+                tunicShade: '#316134',
+              };
 
-  drawChibiBase(ctx, cx, cy, 0, 'down', false, timeMs, palette);
+    drawChibiBase(ctx, cx, cy, 0, 'down', false, timeMs, palette);
+  }
 
   if (isHighlighted) {
     const bob = Math.sin(timeMs / 180) * 2;
@@ -529,32 +910,51 @@ export function drawChibiCompanion(
   name: string,
   timeMs: number
 ) {
-  const tunic =
-    role === 'shieldbearer'
-      ? '#4A7352'
-      : role === 'archer'
-        ? '#3D7A52'
-        : '#3B6291';
-  const tunicShade =
-    role === 'shieldbearer'
-      ? '#2F4A34'
-      : role === 'archer'
-        ? '#265436'
-        : '#243F61';
+  const profile = resolveNpcProfile(name);
+  if (profile) {
+    const px = Math.round(x);
+    const py = Math.round(y);
+    const step = Math.floor(timeMs / 170) % 2 === 1 ? 1 : 0;
+    const bob = Math.abs(Math.sin(timeMs / 95)) * 1.5;
 
-  drawChibiBase(ctx, x, y, 0, 'down', true, timeMs, {
-    skin: '#F0C8A0',
-    skinShade: '#D1A075',
-    hair: role === 'mage' ? '#D9D1C7' : '#593B28',
-    hairLight: role === 'mage' ? '#FFFDF5' : '#7D553B',
-    tunic,
-    tunicShade,
-  });
+    ctx.fillStyle = 'rgba(24, 18, 14, 0.36)';
+    ctx.beginPath();
+    ctx.ellipse(px, py + 7, 9, 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.drawImage(
+      getBakedNamedNpc(profile, step as 0 | 1),
+      px - 16,
+      Math.round(py - 26 - bob)
+    );
+  } else {
+    const tunic =
+      role === 'shieldbearer'
+        ? '#4A7352'
+        : role === 'archer'
+          ? '#3D7A52'
+          : '#3B6291';
+    const tunicShade =
+      role === 'shieldbearer'
+        ? '#2F4A34'
+        : role === 'archer'
+          ? '#265436'
+          : '#243F61';
+
+    drawChibiBase(ctx, x, y, 0, 'down', true, timeMs, {
+      skin: '#F0C8A0',
+      skinShade: '#D1A075',
+      hair: role === 'mage' ? '#D9D1C7' : '#593B28',
+      hairLight: role === 'mage' ? '#FFFDF5' : '#7D553B',
+      tunic,
+      tunicShade,
+    });
+  }
 
   ctx.font = '7px monospace';
   ctx.textAlign = 'center';
   ctx.fillStyle = '#241C18';
-  ctx.fillText(name, Math.round(x) + 1, Math.round(y - 24));
+  ctx.fillText(name, Math.round(x) + 1, Math.round(y - 26));
   ctx.fillStyle = '#CBEBFA';
-  ctx.fillText(name, Math.round(x), Math.round(y - 25));
+  ctx.fillText(name, Math.round(x), Math.round(y - 27));
 }

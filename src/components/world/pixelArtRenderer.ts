@@ -16,6 +16,7 @@ import {
   drawStructureTileYSorted,
   drawWorldProp,
 } from '../../core/render/worldProps';
+import type { CompanionRole } from '../../core/types/saveSlot';
 import {
   TILE_SIZE,
   type TileType,
@@ -72,7 +73,8 @@ export function drawEntity(
       Math.round(entity.tx * TILE_SIZE),
       Math.round(entity.ty * TILE_SIZE),
       timeMs,
-      isHighlighted
+      isHighlighted,
+      entity.id
     );
     return;
   }
@@ -103,7 +105,7 @@ export function drawCompanion(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
-  role: 'shieldbearer' | 'archer' | 'mage',
+  role: CompanionRole,
   name: string,
   timeMs: number
 ) {

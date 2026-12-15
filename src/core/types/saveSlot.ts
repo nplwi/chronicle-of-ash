@@ -213,7 +213,7 @@ export interface PropertyState {
   stallListings: StallListing[];
 }
 
-export type CompanionRole = 'shieldbearer' | 'archer' | 'mage';
+export type CompanionRole = 'shieldbearer' | 'archer' | 'mage' | 'berserker';
 
 export interface CompanionState {
   id: string;

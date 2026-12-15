@@ -39,7 +39,8 @@ import type { WorldEntity } from '../core/world/ashfordMap';
 import type { MonsterArchetype } from '../core/world/monsters';
 import { useSlotManager } from '../store/useSlotManager';
 import { LedgerDrawers, type DrawerTab } from './hud/LedgerDrawers';
-import { PlayerPortraitCanvas } from './hud/PixelPreviews';
+import { resolveNpcProfile } from '../core/render/npcVisualProfiles';
+import { NpcPortraitCanvas, PlayerPortraitCanvas } from './hud/PixelPreviews';
 import { RegionMapModal } from './hud/RegionMapModal';
 import { GameWorldCanvas } from './world/GameWorldCanvas';
 import { InteractionModal } from './world/InteractionModal';
@@ -573,6 +574,38 @@ export function GameHud({ slot }: GameHudProps) {
                 {buff.name} ({buff.remainingHours}h)
               </span>
             ))}
+          </div>
+        )}
+
+        {/* Party / Companion Indicators */}
+        {(slot.companions?.length ?? 0) > 0 && (
+          <div className="mt-2 space-y-1 border-t border-[#B8AC92]/70 pt-1.5">
+            {(slot.companions ?? []).map((comp) => {
+              const compProf = resolveNpcProfile(comp.name);
+              const hpPct = Math.max(0, Math.min(100, (comp.hp / comp.maxHp) * 100));
+              return (
+                <div
+                  key={comp.id}
+                  className="flex items-center gap-2 bg-[#EAE2D3]/60 px-1.5 py-1"
+                >
+                  {compProf && <NpcPortraitCanvas profile={compProf} size={28} />}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex justify-between text-[10px] font-semibold text-[#1E1B18]">
+                      <span className="truncate">{comp.name}</span>
+                      <span className="font-mono text-[9px] text-[#5C5346]">
+                        {comp.hp}/{comp.maxHp}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 h-1.5 w-full border border-[#7A5C29]/60 bg-[#241C18]">
+                      <div
+                        className="h-full bg-[#4A7352]"
+                        style={{ width: `${hpPct}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
       </aside>

@@ -2,6 +2,7 @@ import { sfxEngine } from '../audio/sfxEngine';
 import type { ItemTemplate } from '../data/items';
 import type { LocationAction } from '../data/locations';
 import { SKILL_BY_ID } from '../data/skills';
+import { MEAL_BUFF_MAP } from './cookingEngine';
 import { processDailySandboxTick } from './sandboxEngine';
 import type {
   ChronicleCategory,
@@ -328,6 +329,15 @@ export function applyWorldOutcome(
       titles: nextTitles,
       activeTitle: nextActiveTitle,
       laborCounts: nextLaborCounts,
+      activeBuffs:
+        hoursCost > 0
+          ? (slot.character.activeBuffs ?? [])
+              .map((b) => ({
+                ...b,
+                remainingHours: b.remainingHours - hoursCost,
+              }))
+              .filter((b) => b.remainingHours > 0)
+          : slot.character.activeBuffs,
       vitals: {
         ...slot.character.vitals,
         hp,
@@ -683,13 +693,25 @@ export function useInventoryItem(
     ? 100
     : clamp(slot.character.vitals.hunger + hungerBonus, 0, 100);
 
+  const mealBuffDef = MEAL_BUFF_MAP[item.templateId];
+  let nextBuffs = [...(slot.character.activeBuffs ?? [])];
+  if (mealBuffDef) {
+    nextBuffs = nextBuffs.filter((b) => b.name !== mealBuffDef.name);
+    nextBuffs.push({
+      ...mealBuffDef,
+      id: `buff-${item.templateId}-${Date.now()}`,
+    });
+  }
+
   const entry: ChronicleEntry = {
     id: `chronicle-${slot.slotId}-use-${Date.now()}`,
     day: slot.worldState.day,
     hour: slot.worldState.hour,
     locationId: slot.worldState.currentLocationId,
     category: 'travel',
-    text: `Used ${item.name}.`,
+    text: mealBuffDef
+      ? `Ate ${item.name} (${mealBuffDef.description} for ${mealBuffDef.remainingHours}h).`
+      : `Used ${item.name}.`,
   };
 
   return {
@@ -697,6 +719,7 @@ export function useInventoryItem(
     updatedAt: new Date().toISOString(),
     character: {
       ...slot.character,
+      activeBuffs: nextBuffs,
       vitals: {
         ...slot.character.vitals,
         hp,

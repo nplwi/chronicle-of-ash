@@ -21,6 +21,7 @@ import { createInitialSaveSlot } from '../core/factories/createSaveSlot';
 import type {
   CompendiumData,
   EquipmentSlot,
+  HallOfFameEntry,
   RaceId,
   SaveSlotData,
   SlotId,
@@ -54,7 +55,11 @@ export interface SlotManagerState {
   compendium: CompendiumData;
 
   initialize: () => Promise<void>;
-  createSlot: (slotId: SlotId, characterName: string) => Promise<void>;
+  createSlot: (
+    slotId: SlotId,
+    characterName: string,
+    ironman?: boolean
+  ) => Promise<void>;
   loadSlot: (slotId: SlotId) => Promise<void>;
   saveActiveSlot: () => Promise<void>;
   saveAndReturnToSlots: () => Promise<void>;
@@ -81,7 +86,36 @@ export interface SlotManagerState {
     isBoss?: boolean;
   }) => Promise<void>;
   recordPlayerDefeat: () => Promise<void>;
+  retireActiveCharacter: () => Promise<void>;
   updateSlot: (updater: (slot: SaveSlotData) => SaveSlotData) => Promise<void>;
+}
+
+function buildHallOfFameEntry(
+  slot: SaveSlotData,
+  status: 'retired' | 'fallen'
+): HallOfFameEntry {
+  const itemById = new Map(slot.inventory.items.map((i) => [i.id, i]));
+  const equippedSummary: Partial<Record<EquipmentSlot, string | null>> = {};
+  for (const [k, itemId] of Object.entries(slot.inventory.equipped)) {
+    equippedSummary[k as EquipmentSlot] = itemId
+      ? (itemById.get(itemId)?.name ?? null)
+      : null;
+  }
+  return {
+    id: `hof-${slot.slotId}-${Date.now()}`,
+    name: slot.character.name,
+    race: slot.character.race,
+    level: slot.character.level,
+    gold: slot.inventory.gold,
+    dayReached: slot.worldState.day,
+    stats: { ...slot.character.stats },
+    activeTitle: slot.character.activeTitle,
+    status,
+    ironman: Boolean(slot.ironman),
+    archivedAt: new Date().toISOString(),
+    chronicles: [...slot.chronicles],
+    equippedSummary,
+  };
 }
 
 export const useSlotManager = create<SlotManagerState>((setState, getState) => ({
@@ -136,10 +170,10 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => (
     }
   },
 
-  createSlot: async (slotId, characterName) => {
+  createSlot: async (slotId, characterName, ironman = false) => {
     setState({ isLoading: true, error: null });
     try {
-      const newSlot = createInitialSaveSlot(slotId, characterName);
+      const newSlot = createInitialSaveSlot(slotId, characterName, ironman);
       await set(slotStorageKey(slotId), newSlot);
 
       const currentCompendium = getState().compendium;
@@ -511,13 +545,86 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => (
   },
 
   recordPlayerDefeat: async () => {
-    const { activeSlot } = getState();
+    const { activeSlot, compendium } = getState();
     if (!activeSlot) return;
+
+    if (activeSlot.ironman) {
+      const fallenEntry = {
+        id: `chronicle-${activeSlot.slotId}-fallen-${Date.now()}`,
+        day: activeSlot.worldState.day,
+        hour: activeSlot.worldState.hour,
+        locationId: activeSlot.worldState.currentLocationId,
+        category: 'milestone' as const,
+        text: `${activeSlot.character.name} fell in Ironman mode on Day ${activeSlot.worldState.day}. Their ledger is permanently sealed.`,
+      };
+      const sealedSlot: SaveSlotData = {
+        ...activeSlot,
+        isFallen: true,
+        updatedAt: new Date().toISOString(),
+        character: {
+          ...activeSlot.character,
+          vitals: { ...activeSlot.character.vitals, hp: 0 },
+        },
+        chronicles: [fallenEntry, ...activeSlot.chronicles].slice(0, 100),
+      };
+      const hofEntry = buildHallOfFameEntry(sealedSlot, 'fallen');
+      const nextCompendium: CompendiumData = {
+        ...compendium,
+        hallOfFame: [hofEntry, ...(compendium.hallOfFame ?? [])],
+      };
+      await Promise.all([
+        set(slotStorageKey(sealedSlot.slotId), sealedSlot),
+        set(COMPENDIUM_KEY, nextCompendium),
+      ]);
+      setState((state) => ({
+        activeSlot: null,
+        activeSlotId: null,
+        slots: { ...state.slots, [sealedSlot.slotId]: sealedSlot },
+        compendium: nextCompendium,
+      }));
+      return;
+    }
+
     const updated = applyPlayerDefeat(activeSlot);
     await set(slotStorageKey(updated.slotId), updated);
     setState((state) => ({
       activeSlot: updated,
       slots: { ...state.slots, [updated.slotId]: updated },
+    }));
+  },
+
+  retireActiveCharacter: async () => {
+    const { activeSlot, compendium } = getState();
+    if (!activeSlot || activeSlot.character.level < 15) return;
+
+    const retireEntry = {
+      id: `chronicle-${activeSlot.slotId}-retire-${Date.now()}`,
+      day: activeSlot.worldState.day,
+      hour: activeSlot.worldState.hour,
+      locationId: activeSlot.worldState.currentLocationId,
+      category: 'milestone' as const,
+      text: `${activeSlot.character.name} retired from the road on Day ${activeSlot.worldState.day} and was enshrined in the Hall of Fame.`,
+    };
+    const retiredSlot: SaveSlotData = {
+      ...activeSlot,
+      isRetired: true,
+      updatedAt: new Date().toISOString(),
+      chronicles: [retireEntry, ...activeSlot.chronicles].slice(0, 100),
+    };
+    const hofEntry = buildHallOfFameEntry(retiredSlot, 'retired');
+    const nextCompendium: CompendiumData = {
+      ...compendium,
+      hallOfFame: [hofEntry, ...(compendium.hallOfFame ?? [])],
+    };
+    await Promise.all([
+      set(slotStorageKey(retiredSlot.slotId), retiredSlot),
+      set(COMPENDIUM_KEY, nextCompendium),
+    ]);
+    setState((state) => ({
+      activeSlot: null,
+      activeSlotId: null,
+      slots: { ...state.slots, [retiredSlot.slotId]: retiredSlot },
+      compendium: nextCompendium,
     }));
   },
 

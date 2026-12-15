@@ -65,6 +65,18 @@ export interface CharacterState {
   trainingQuests?: Record<string, TrainingQuestProgress>;
   monsterKills?: number;
   hotbar?: (string | null)[];
+  activeBuffs?: ActiveBuff[];
+}
+
+export interface ActiveBuff {
+  id: string;
+  name: string;
+  remainingHours: number;
+  staminaRegenBonus?: number;
+  defenseBonus?: number;
+  critPctBonus?: number;
+  damageBonus?: number;
+  description: string;
 }
 
 export type EquipmentSlot =
@@ -91,6 +103,7 @@ export type ToolKind =
   | 'hatchet'
   | 'pickaxe'
   | 'broom'
+  | 'rod'
   | 'sword'
   | 'axe'
   | 'staff'
@@ -168,6 +181,13 @@ export interface WorldEventState {
   endDay: number;
 }
 
+export interface DungeonState {
+  dungeonId: string;
+  floor: number;
+  leverPulled: boolean;
+  clearedChests?: string[];
+}
+
 export interface WorldState {
   day: number;
   hour: number;
@@ -176,6 +196,7 @@ export interface WorldState {
   cityMarkets: Record<string, CityMarketState>;
   activeEvent?: WorldEventState | null;
   lastProcessedDay?: number;
+  dungeonState?: DungeonState | null;
 }
 
 export interface StallListing {
@@ -236,6 +257,9 @@ export interface SaveSlotData {
   slotId: SlotId;
   createdAt: string;
   updatedAt: string;
+  ironman?: boolean;
+  isFallen?: boolean;
+  isRetired?: boolean;
   worldState: WorldState;
   character: CharacterState;
   inventory: InventoryState;
@@ -257,7 +281,24 @@ export interface DiscoveredMonsterRecord {
   firstDiscoveredAt: string;
 }
 
+export interface HallOfFameEntry {
+  id: string;
+  name: string;
+  race: RaceId;
+  level: number;
+  gold: number;
+  dayReached: number;
+  stats: CharacterStats;
+  activeTitle: string | null;
+  status: 'retired' | 'fallen';
+  ironman: boolean;
+  archivedAt: string;
+  chronicles: ChronicleEntry[];
+  equippedSummary: Partial<Record<EquipmentSlot, string | null>>;
+}
+
 export interface CompendiumData {
   discoveredRaces: Partial<Record<RaceId, DiscoveredRaceRecord>>;
   discoveredMonsters?: Record<string, DiscoveredMonsterRecord>;
+  hallOfFame?: HallOfFameEntry[];
 }

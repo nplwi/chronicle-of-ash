@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { BookOpen, CheckCircle2, Lock, Skull, Users, X } from 'lucide-react';
-import { RACE_CATALOG } from '../core/data/races';
+import { Award, BookOpen, CheckCircle2, Lock, Skull, Users, X } from 'lucide-react';
+import { RACE_BY_ID, RACE_CATALOG } from '../core/data/races';
+import { formatGold } from '../core/engine/worldActions';
 import { drawMonsterSprite } from '../core/render/monsterSprites';
 import type { CompendiumData } from '../core/types/saveSlot';
 import {
   MONSTER_ARCHETYPES,
   type MonsterArchetype,
 } from '../core/world/monsters';
+import { PlayerPortraitCanvas } from './hud/PixelPreviews';
 
 interface CompendiumModalProps {
   isOpen: boolean;
@@ -59,7 +61,8 @@ export function CompendiumModal({
   onClose,
   compendium,
 }: CompendiumModalProps) {
-  const [tab, setTab] = useState<'races' | 'bestiary'>('races');
+  const [tab, setTab] = useState<'races' | 'bestiary' | 'hall_of_fame'>('races');
+  const [expandedBioId, setExpandedBioId] = useState<string | null>(null);
 
   if (!isOpen) return null;
 
@@ -67,6 +70,7 @@ export function CompendiumModal({
   const monsterList = Object.values(MONSTER_ARCHETYPES);
   const discoveredMonsters = compendium.discoveredMonsters ?? {};
   const discoveredMonstersCount = Object.keys(discoveredMonsters).length;
+  const hallOfFame = compendium.hallOfFame ?? [];
 
   return (
     <div
@@ -124,6 +128,18 @@ export function CompendiumModal({
             </button>
             <button
               type="button"
+              onClick={() => setTab('hall_of_fame')}
+              className={`inline-flex items-center gap-1.5 border px-3 py-1.5 text-xs font-semibold ${
+                tab === 'hall_of_fame'
+                  ? 'border-[#8B2635] bg-[#8B2635] text-[#F4EFE6]'
+                  : 'border-[#C8BFA8] bg-[#F4EFE6] text-[#1E1B18]'
+              }`}
+            >
+              <Award className="h-3.5 w-3.5" />
+              <span>Hall of Fame ({hallOfFame.length})</span>
+            </button>
+            <button
+              type="button"
               onClick={onClose}
               className="ml-2 border border-[#C8BFA8] bg-[#F4EFE6] p-1.5 text-[#1E1B18] transition-colors hover:bg-[#E2D8C5]"
               aria-label="Close Compendium"
@@ -135,7 +151,98 @@ export function CompendiumModal({
 
         {/* Entries */}
         <div className="max-h-[68vh] divide-y divide-[#C8BFA8] overflow-y-auto px-6 py-2">
-          {tab === 'races'
+          {tab === 'hall_of_fame'
+            ? hallOfFame.length === 0
+              ? (
+                <div className="my-4 border border-dashed border-[#B8AC92] bg-[#EAE2D3]/60 p-6 text-center text-sm italic text-[#5C5346]">
+                  No legends enshrined yet. Retire a Lv. 15+ traveler at Ashford Town Hall, or fall in Ironman mode to be remembered here.
+                </div>
+              )
+              : hallOfFame.map((hof) => {
+                  const isExpanded = expandedBioId === hof.id;
+                  return (
+                    <div key={hof.id} className="space-y-2 py-4">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="flex items-center gap-3">
+                          <PlayerPortraitCanvas
+                            race={hof.race}
+                            equippedTool={null}
+                            bodyArmorTier="none"
+                            hasShield={Boolean(hof.equippedSummary?.offHand)}
+                            weaponEnchantment={null}
+                            size={52}
+                          />
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h3 className="font-fell text-lg font-bold text-[#1E1B18]">
+                                {hof.name}
+                              </h3>
+                              <span
+                                className={`border px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase ${
+                                  hof.status === 'fallen'
+                                    ? 'border-[#8B2635] bg-[#8B2635] text-[#F4EFE6]'
+                                    : 'border-[#7A5C29] bg-[#A67C37] text-[#F4EFE6]'
+                                }`}
+                              >
+                                {hof.status === 'fallen'
+                                  ? 'FALLEN (IRONMAN)'
+                                  : 'RETIRED'}
+                              </span>
+                            </div>
+                            <p className="text-xs text-[#5C5346]">
+                              {RACE_BY_ID[hof.race]?.name ?? hof.race} &middot; Lv.{' '}
+                              <span className="font-mono font-bold text-[#1E1B18]">
+                                {hof.level}
+                              </span>{' '}
+                              &middot; Day {hof.dayReached} &middot;{' '}
+                              <span className="font-mono font-semibold text-[#A67C37]">
+                                {formatGold(hof.gold)}g
+                              </span>
+                            </p>
+                            {hof.activeTitle && (
+                              <p className="text-[11px] italic text-[#8B2635]">
+                                &ldquo;{hof.activeTitle}&rdquo;
+                              </p>
+                            )}
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedBioId(isExpanded ? null : hof.id)
+                          }
+                          className="border border-[#A67C37] bg-[#EAE2D3] px-2.5 py-1 text-xs font-semibold text-[#1E1B18] hover:bg-[#DFD4BF]"
+                        >
+                          {isExpanded ? 'Hide Biography' : 'Read Biography'}
+                        </button>
+                      </div>
+
+                      <div className="flex flex-wrap gap-3 font-mono text-[10px] text-[#5C5346]">
+                        <span>STR {hof.stats.str}</span>
+                        <span>AGI {hof.stats.agi}</span>
+                        <span>VIT {hof.stats.vit}</span>
+                        <span>INT {hof.stats.int}</span>
+                        <span>DEX {hof.stats.dex}</span>
+                        <span>CHA {hof.stats.cha}</span>
+                      </div>
+
+                      {isExpanded && (
+                        <div className="parchment-scroll max-h-40 space-y-1.5 overflow-y-auto border border-[#C8BFA8] bg-[#EAE2D3]/60 p-2.5 text-xs text-[#1E1B18]">
+                          {hof.chronicles.slice(0, 20).map((entry) => (
+                            <div key={entry.id} className="leading-snug">
+                              <span className="font-mono text-[10px] text-[#8B2635]">
+                                [Day {entry.day}]
+                              </span>{' '}
+                              {entry.text}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+            : tab === 'races'
             ? RACE_CATALOG.map((race) => {
                 const record = compendium.discoveredRaces[race.id];
                 const isDiscovered = Boolean(record);

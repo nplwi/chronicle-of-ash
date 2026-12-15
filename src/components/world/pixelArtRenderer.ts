@@ -51,7 +51,8 @@ export function drawTile(
   px: number,
   py: number,
   tx: number,
-  ty: number
+  ty: number,
+  timeMs = 0
 ) {
   const s = TILE_SIZE;
   const hash = (tx * 37 + ty * 17) % 7;
@@ -181,6 +182,50 @@ export function drawTile(
     }
     ctx.fillStyle = '#593D28';
     ctx.fillRect(px + 2, py + 15, 28, 3);
+  } else if (tile === 'spike_trap') {
+    ctx.fillStyle = '#4B4640';
+    ctx.fillRect(px, py, s, s);
+    ctx.fillStyle = '#2B2623';
+    ctx.fillRect(px + 3, py + 3, s - 6, s - 6);
+    const armed = Math.floor(timeMs / 1400) % 2 === 1;
+    const offsets = [7, 15, 23];
+    for (const ox of offsets) {
+      for (const oy of offsets) {
+        if (armed) {
+          ctx.fillStyle = '#C8C2B8';
+          ctx.fillRect(px + ox - 1, py + oy - 5, 3, 7);
+          ctx.fillStyle = '#8B2635';
+          ctx.fillRect(px + ox, py + oy - 6, 1, 2);
+        } else {
+          ctx.fillStyle = '#14110F';
+          ctx.fillRect(px + ox - 1, py + oy - 1, 3, 3);
+        }
+      }
+    }
+  } else if (tile === 'chasm') {
+    ctx.fillStyle = '#0D0B0A';
+    ctx.fillRect(px, py, s, s);
+    ctx.fillStyle = '#2C2724';
+    ctx.fillRect(px, py, s, 3);
+    ctx.fillRect(px, py, 3, s);
+    ctx.fillStyle = '#1B1614';
+    ctx.fillRect(px + 6, py + 8, s - 12, s - 14);
+  } else if (tile === 'dungeon_gate') {
+    ctx.fillStyle = '#38332F';
+    ctx.fillRect(px, py, s, s);
+    ctx.fillStyle = '#6E6A63';
+    for (let bx = 4; bx < s; bx += 6) {
+      ctx.fillRect(px + bx, py + 1, 3, s - 2);
+    }
+    ctx.fillStyle = '#A67C37';
+    ctx.fillRect(px + 2, py + 12, s - 4, 4);
+  } else if (tile === 'water') {
+    ctx.fillStyle = '#2B4C65';
+    ctx.fillRect(px, py, s, s);
+    ctx.fillStyle = '#3D6A8A';
+    const wave = Math.sin(timeMs / 450 + tx) * 2;
+    ctx.fillRect(px + 4 + wave, py + 8, 10, 2);
+    ctx.fillRect(px + 14 - wave, py + 20, 10, 2);
   }
 }
 
@@ -387,6 +432,63 @@ export function drawEntity(
     for (let i = -8; i <= 6; i += 4) {
       ctx.fillRect(cx + i, cy - 6, 2, 12);
     }
+  } else if (entity.kind === 'dungeon_entrance') {
+    ctx.fillStyle = '#3F3A35';
+    ctx.fillRect(cx - 14, cy - 16, 28, 26);
+    ctx.fillStyle = '#181412';
+    ctx.fillRect(cx - 9, cy - 10, 18, 20);
+    ctx.fillStyle = '#8B2635';
+    ctx.fillRect(cx - 12, cy - 18, 24, 3);
+    ctx.fillStyle = '#A67C37';
+    ctx.fillRect(cx - 2, cy - 19, 4, 4);
+  } else if (entity.kind === 'dungeon_lever') {
+    ctx.fillStyle = '#4B4640';
+    ctx.fillRect(cx - 7, cy - 2, 14, 10);
+    const pulled = entity.name.includes('Pulled');
+    ctx.fillStyle = pulled ? '#3A5A40' : '#8B2635';
+    ctx.fillRect(pulled ? cx + 2 : cx - 5, cy - 12, 3, 11);
+    ctx.fillStyle = '#A67C37';
+    ctx.fillRect(pulled ? cx + 1 : cx - 6, cy - 14, 5, 4);
+  } else if (entity.kind === 'dungeon_stairs') {
+    ctx.fillStyle = '#221E1B';
+    ctx.fillRect(cx - 12, cy - 10, 24, 20);
+    for (let i = 0; i < 4; i++) {
+      ctx.fillStyle = i % 2 === 0 ? '#6E6A63' : '#524E48';
+      ctx.fillRect(cx - 10 + i * 2, cy - 8 + i * 4, 20 - i * 4, 4);
+    }
+  } else if (entity.kind === 'dungeon_chest') {
+    ctx.fillStyle = '#593D28';
+    ctx.fillRect(cx - 10, cy - 8, 20, 14);
+    ctx.fillStyle = '#A67C37';
+    ctx.fillRect(cx - 10, cy - 8, 20, 3);
+    ctx.fillRect(cx - 2, cy - 3, 4, 5);
+  } else if (entity.kind === 'dungeon_exit') {
+    ctx.fillStyle = '#593D28';
+    ctx.fillRect(cx - 10, cy - 14, 20, 22);
+    ctx.fillStyle = '#EAE2D3';
+    ctx.fillRect(cx - 6, cy - 10, 12, 16);
+    ctx.fillStyle = '#A67C37';
+    ctx.fillRect(cx + 3, cy - 2, 2, 3);
+  } else if (entity.kind === 'fishing_spot') {
+    ctx.fillStyle = '#2B4C65';
+    ctx.beginPath();
+    ctx.arc(cx, cy + 2, 13, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#92C5EB';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(cx, cy + 2, 7 + Math.sin(timeMs / 350) * 2, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#6B4C35';
+    ctx.fillRect(cx - 12, cy - 12, 16, 4);
+  } else if (entity.kind === 'town_hall') {
+    ctx.fillStyle = '#8B2635';
+    ctx.fillRect(cx - 15, cy - 20, 30, 10);
+    ctx.fillStyle = '#D8CFC0';
+    ctx.fillRect(cx - 13, cy - 10, 26, 18);
+    ctx.fillStyle = '#A67C37';
+    ctx.fillRect(cx - 5, cy - 2, 10, 10);
+    ctx.fillRect(cx - 2, cy - 24, 4, 5);
   }
 
   if (isHighlighted) {
@@ -456,6 +558,15 @@ function drawToolSprite(
     ctx.beginPath();
     ctx.moveTo(x + 6, y - 7);
     ctx.lineTo(x + 6, y + 7);
+    ctx.stroke();
+  } else if (tool === 'rod') {
+    ctx.fillStyle = '#7A5434';
+    ctx.fillRect(x - 1, y - 1, 16, 2);
+    ctx.strokeStyle = '#DCE4EA';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x + 15, y);
+    ctx.lineTo(x + 15, y + 8);
     ctx.stroke();
   }
 }

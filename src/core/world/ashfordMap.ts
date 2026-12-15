@@ -14,7 +14,11 @@ export type TileType =
   | 'warehouse_wall'
   | 'kiln'
   | 'stall'
-  | 'wilds_path';
+  | 'wilds_path'
+  | 'spike_trap'
+  | 'chasm'
+  | 'dungeon_gate'
+  | 'water';
 
 /**
  * Tile collision rules:
@@ -37,6 +41,10 @@ export const TILE_COLLISION: Record<TileType, TileCollision> = {
   warehouse_wall: 'solid',
   kiln: 'solid',
   stall: 'solid',
+  spike_trap: 'open',
+  chasm: 'open',
+  dungeon_gate: 'solid',
+  water: 'solid',
 };
 
 export type EntityKind =
@@ -63,7 +71,14 @@ export type EntityKind =
   | 'tree'
   | 'ore'
   | 'herb'
-  | 'wilds';
+  | 'wilds'
+  | 'dungeon_entrance'
+  | 'dungeon_lever'
+  | 'dungeon_stairs'
+  | 'dungeon_chest'
+  | 'dungeon_exit'
+  | 'fishing_spot'
+  | 'town_hall';
 
 export interface WorldEntity {
   id: string;

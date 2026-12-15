@@ -7,7 +7,8 @@ import type {
 
 export function createInitialSaveSlot(
   slotId: SlotId,
-  rawName: string
+  rawName: string,
+  ironman = false
 ): SaveSlotData {
   const name = rawName.trim() || 'Wanderer';
   const now = new Date().toISOString();
@@ -28,6 +29,7 @@ export function createInitialSaveSlot(
     slotId,
     createdAt: now,
     updatedAt: now,
+    ironman,
     worldState: {
       day: 1,
       hour: 8,
@@ -91,6 +93,7 @@ export function createInitialSaveSlot(
       trainingQuests: {},
       monsterKills: 0,
       hotbar: [null, null, 'item:stale_bread', 'item:linen_bandage'],
+      activeBuffs: [],
     },
     inventory: {
       gold: 0,

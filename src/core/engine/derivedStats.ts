@@ -25,6 +25,7 @@ export interface DerivedStats {
   weaponEnchantment: EnchantmentKind | null;
   hasShield: boolean;
   bodyArmorTier: BodyArmorTier;
+  staminaRegenBonus: number;
 }
 
 export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
@@ -119,13 +120,23 @@ export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
   const isVampireDaylight = race === 'vampire' && hour >= 6 && hour < 18;
   const isVampireNight = race === 'vampire' && (hour >= 18 || hour < 6);
 
+  const buffs = slot.character.activeBuffs ?? [];
+  const buffDmg = buffs.reduce((acc, b) => acc + (b.damageBonus ?? 0), 0);
+  const buffDef = buffs.reduce((acc, b) => acc + (b.defenseBonus ?? 0), 0);
+  const buffCrit = buffs.reduce((acc, b) => acc + (b.critPctBonus ?? 0), 0);
+  const staminaRegenBonus = buffs.reduce(
+    (acc, b) => acc + (b.staminaRegenBonus ?? 0),
+    0
+  );
+
   const weaponEfficiency = 1 + Math.floor(smithLvl / 10) * 0.1;
   let meleeDamage =
     3 +
     effStr * 1.4 +
     weaponDamage * weaponEfficiency +
     swordLvl * 1.5 +
-    enchantDmgBonus;
+    enchantDmgBonus +
+    buffDmg;
   let magicDamage = 6 + effInt * 2.0 + gearMagicDmg;
 
   if (race === 'elf') magicDamage *= 1.15;
@@ -146,6 +157,7 @@ export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
         effAgi * 0.3 +
         swordLvl * 0.3 +
         gearCritPct +
+        buffCrit +
         (race === 'goblin' ? 8 : 0)) *
         10
     ) / 10
@@ -154,7 +166,7 @@ export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
   const racialArmor =
     race === 'golem' ? 14 : race === 'minotaur' ? 5 : 0;
   const defense = Math.round(
-    effVit * 0.5 + armorDefense + shieldLvl * 0.5 + racialArmor
+    effVit * 0.5 + armorDefense + shieldLvl * 0.5 + racialArmor + buffDef
   );
 
   const dodgeChancePct = Math.min(
@@ -206,5 +218,6 @@ export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
     weaponEnchantment,
     hasShield,
     bodyArmorTier,
+    staminaRegenBonus,
   };
 }

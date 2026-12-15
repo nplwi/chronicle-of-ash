@@ -26,7 +26,7 @@ interface SlotCardProps {
   slotId: SlotId;
   slot: SaveSlotData | null;
   isBusy: boolean;
-  onCreate: (slotId: SlotId, name: string) => void;
+  onCreate: (slotId: SlotId, name: string, ironman: boolean) => void;
   onLoad: (slotId: SlotId) => void;
   onDelete: (slotId: SlotId) => void;
   onImport: (slotId: SlotId, rawJson: string) => void;
@@ -42,6 +42,7 @@ function SlotLedgerCard({
   onImport,
 }: SlotCardProps) {
   const [nameInput, setNameInput] = useState('');
+  const [ironmanMode, setIronmanMode] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -74,8 +75,9 @@ function SlotLedgerCard({
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (!nameInput.trim() || isBusy) return;
-    onCreate(slotId, nameInput.trim());
+    onCreate(slotId, nameInput.trim(), ironmanMode);
     setNameInput('');
+    setIronmanMode(false);
   };
 
   return (
@@ -140,6 +142,19 @@ function SlotLedgerCard({
                 />
               </label>
 
+              <label className="flex cursor-pointer items-center gap-2 border border-[#B8AC92] bg-[#EAE2D3]/60 px-2.5 py-1.5 text-xs text-[#1E1B18]">
+                <input
+                  type="checkbox"
+                  checked={ironmanMode}
+                  onChange={(e) => setIronmanMode(e.target.checked)}
+                  disabled={isBusy}
+                  className="accent-[#8B2635]"
+                />
+                <span className="font-display text-[11px] font-bold tracking-wide text-[#8B2635] uppercase">
+                  Ironman (Permadeath)
+                </span>
+              </label>
+
               <button
                 type="submit"
                 disabled={!nameInput.trim() || isBusy}
@@ -173,9 +188,16 @@ function SlotLedgerCard({
               {/* Header + Stamped Crimson Wax Seal */}
               <div className="flex items-start justify-between gap-2 border-b border-[#B8AC92] pb-3">
                 <div>
-                  <span className="font-display text-[11px] font-bold tracking-widest text-[#8B2635]">
-                    LEDGER {ROMAN_NUMERALS[slotId]}
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-display text-[11px] font-bold tracking-widest text-[#8B2635]">
+                      LEDGER {ROMAN_NUMERALS[slotId]}
+                    </span>
+                    {slot.ironman && (
+                      <span className="border border-[#8B2635] bg-[#8B2635]/10 px-1 py-0.5 font-mono text-[9px] font-bold text-[#8B2635]">
+                        IRONMAN
+                      </span>
+                    )}
+                  </div>
                   <h2 className="mt-0.5 font-fell text-2xl leading-tight text-[#1E1B18]">
                     {slot.character.name}
                   </h2>
@@ -242,14 +264,30 @@ function SlotLedgerCard({
 
             {/* Actions */}
             <div className="mt-5 space-y-2 border-t border-[#B8AC92] pt-3.5">
-              <button
-                type="button"
-                onClick={() => onLoad(slotId)}
-                disabled={isBusy}
-                className="brass-bezel w-full bg-[#3A5A40] px-4 py-2 font-display text-xs font-bold tracking-widest text-[#F4EFE6] uppercase transition-colors hover:bg-[#2F4A34] active:translate-y-[1px] disabled:opacity-50"
-              >
-                Unseal &amp; Enter World
-              </button>
+              {slot.isFallen || slot.isRetired ? (
+                <div
+                  className={`flex w-full items-center justify-center gap-2 border-2 px-4 py-2 font-display text-xs font-bold tracking-widest uppercase ${
+                    slot.isFallen
+                      ? 'border-[#8B2635] bg-[#8B2635]/15 text-[#8B2635]'
+                      : 'border-[#7A5C29] bg-[#A67C37]/15 text-[#7A5C29]'
+                  }`}
+                >
+                  <span>
+                    {slot.isFallen
+                      ? 'FALLEN — SEALED PERMANENTLY'
+                      : 'RETIRED — ENSHRINED'}
+                  </span>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => onLoad(slotId)}
+                  disabled={isBusy}
+                  className="brass-bezel w-full bg-[#3A5A40] px-4 py-2 font-display text-xs font-bold tracking-widest text-[#F4EFE6] uppercase transition-colors hover:bg-[#2F4A34] active:translate-y-[1px] disabled:opacity-50"
+                >
+                  Unseal &amp; Enter World
+                </button>
+              )}
 
               <div className="flex gap-1.5">
                 <button

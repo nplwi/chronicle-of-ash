@@ -28,6 +28,7 @@ import { LOCATIONS } from '../core/data/locations';
 import { RACE_BY_ID } from '../core/data/races';
 import { SKILL_BY_ID } from '../core/data/skills';
 import { computeDerivedStats } from '../core/engine/derivedStats';
+import { DUNGEON_DEFS } from '../core/engine/dungeonEngine';
 import {
   clamp,
   formatGold,
@@ -117,6 +118,7 @@ export function GameHud({ slot }: GameHudProps) {
     changeZone,
     recordCombatVictory,
     recordPlayerDefeat,
+    retireActiveCharacter,
     discoverRace,
     updateSlot,
     isLoading,
@@ -402,6 +404,7 @@ export function GameHud({ slot }: GameHudProps) {
         weather={worldState.weather}
         hostileGuards={character.reputation.infamy >= 10}
         agiStat={character.stats.agi}
+        dungeonState={worldState.dungeonState}
         isModalOpen={Boolean(activeEntity) || Boolean(drawerTab) || mapOpen}
         onCombatStateChange={setInCombat}
         onSneakChange={setIsSneaking}
@@ -528,12 +531,13 @@ export function GameHud({ slot }: GameHudProps) {
           />
         </div>
 
-        {/* Status Badges */}
+        {/* Status Badges & Active Meal Buffs */}
         {(starving ||
           derivedStats.isOverburdened ||
           derivedStats.isVampireDaylight ||
           derivedStats.isVampireNight ||
-          isSneaking) && (
+          isSneaking ||
+          (character.activeBuffs?.length ?? 0) > 0) && (
           <div className="mt-2 flex flex-wrap gap-1">
             {isSneaking && (
               <span className="border border-[#3A5A40] bg-[#3A5A40] px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-[#F4EFE6]">
@@ -560,6 +564,15 @@ export function GameHud({ slot }: GameHudProps) {
                 Night Surge
               </span>
             )}
+            {(character.activeBuffs ?? []).map((buff) => (
+              <span
+                key={buff.id}
+                title={buff.description}
+                className="border border-[#A67C37] bg-[#A67C37]/15 px-1.5 py-0.5 font-mono text-[9px] font-bold text-[#7A5C29]"
+              >
+                {buff.name} ({buff.remainingHours}h)
+              </span>
+            ))}
           </div>
         )}
       </aside>
@@ -588,7 +601,11 @@ export function GameHud({ slot }: GameHudProps) {
               <div className="flex items-center gap-1.5 text-[11px] text-[#C8BFA8]">
                 <MapPin className="h-3 w-3 text-[#D96B27]" />
                 <span className="font-display">
-                  {location ? location.name : worldState.currentLocationId}
+                  {worldState.dungeonState
+                    ? `${DUNGEON_DEFS[worldState.dungeonState.dungeonId]?.name ?? 'Dungeon'} F${worldState.dungeonState.floor}`
+                    : location
+                      ? location.name
+                      : worldState.currentLocationId}
                 </span>
               </div>
             </div>
@@ -767,6 +784,7 @@ export function GameHud({ slot }: GameHudProps) {
         onApplyOutcome={applyOutcome}
         onUpdateSlot={updateSlot}
         onDiscoverRace={(raceId) => discoverRace(raceId, slot.slotId)}
+        onRetire={retireActiveCharacter}
       />
 
       {/* PARCHMENT LEDGER DRAWERS ([C], [I], [L]) */}

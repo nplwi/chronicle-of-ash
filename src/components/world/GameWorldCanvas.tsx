@@ -2,10 +2,15 @@ import { useEffect, useRef, useState } from 'react';
 import { sfxEngine } from '../../core/audio/sfxEngine';
 import { SKILL_BY_ID } from '../../core/data/skills';
 import type { DerivedStats } from '../../core/engine/derivedStats';
+import {
+  generateDungeonFloor,
+  type DartEmitter,
+} from '../../core/engine/dungeonEngine';
 import type {
   BountyContract,
   CharacterSkill,
   CompanionState,
+  DungeonState,
   RaceId,
   ToolKind,
 } from '../../core/types/saveSlot';
@@ -113,6 +118,7 @@ interface GameWorldCanvasProps {
   hostileGuards: boolean;
   agiStat: number;
   isModalOpen: boolean;
+  dungeonState?: DungeonState | null;
   onCombatStateChange?: (inCombat: boolean) => void;
   onSneakChange?: (sneaking: boolean) => void;
   onSentToJail: () => void;
@@ -369,6 +375,7 @@ export function GameWorldCanvas({
   onPlayerDamaged,
   onUseActiveSkill,
   onUseHotbarItem,
+  dungeonState,
 }: GameWorldCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [viewport, setViewport] = useState(() => ({
@@ -376,11 +383,35 @@ export function GameWorldCanvas({
     h: Math.max(240, Math.ceil(window.innerHeight / PIXEL_SCALE)),
   }));
 
-  const initialZone = WORLD_ZONES[zoneId] ?? WORLD_ZONES.ashford_outskirts;
+  const resolveActiveZone = (
+    zId: string,
+    dState?: DungeonState | null
+  ): { zone: ZoneDefinition; dartEmitters: DartEmitter[] } => {
+    if (dState && zId.startsWith('dungeon_')) {
+      return generateDungeonFloor(
+        dState.dungeonId,
+        dState.floor,
+        dState.leverPulled,
+        dState.clearedChests ?? []
+      );
+    }
+    return {
+      zone: WORLD_ZONES[zId] ?? WORLD_ZONES.ashford_outskirts,
+      dartEmitters: [],
+    };
+  };
+
+  const initialZone = resolveActiveZone(zoneId, dungeonState).zone;
   const stateRef = useRef({
     zoneId: initialZone.id,
     x: initialZone.defaultSpawn.x,
     y: initialZone.defaultSpawn.y,
+    lastSafePos: {
+      x: initialZone.defaultSpawn.x,
+      y: initialZone.defaultSpawn.y,
+    },
+    trapCooldown: 0,
+    dartTimers: new Map<string, number>(),
     z: 0,
     vz: 0,
     camX: 0,
@@ -425,6 +456,7 @@ export function GameWorldCanvas({
     hostileGuards,
     agiStat,
     isModalOpen,
+    dungeonState,
     onCombatStateChange,
     onSneakChange,
     onSentToJail,
@@ -457,6 +489,7 @@ export function GameWorldCanvas({
     hostileGuards,
     agiStat,
     isModalOpen,
+    dungeonState,
     onCombatStateChange,
     onSneakChange,
     onSentToJail,
@@ -476,7 +509,10 @@ export function GameWorldCanvas({
   useEffect(() => {
     const st = stateRef.current;
     if (st.zoneId !== zoneId) {
-      const nextZone = WORLD_ZONES[zoneId] ?? WORLD_ZONES.ashford_outskirts;
+      const nextZone = resolveActiveZone(
+        zoneId,
+        propsRef.current.dungeonState
+      ).zone;
       st.zoneId = nextZone.id;
       if (st.pendingSpawn) {
         st.x = st.pendingSpawn.tx * TILE_SIZE;
@@ -486,6 +522,9 @@ export function GameWorldCanvas({
         st.x = nextZone.defaultSpawn.x;
         st.y = nextZone.defaultSpawn.y;
       }
+      st.lastSafePos = { x: st.x, y: st.y };
+      st.trapCooldown = 0.5;
+      st.dartTimers.clear();
       st.z = 0;
       st.vz = 0;
       st.portalCooldown = 0.9;
@@ -623,7 +662,10 @@ export function GameWorldCanvas({
     if (hitMonster) return;
 
     // 2. Check Gatherable Entities
-    const zone = WORLD_ZONES[st.zoneId] ?? WORLD_ZONES.ashford_outskirts;
+    const zone = resolveActiveZone(
+      st.zoneId,
+      propsRef.current.dungeonState
+    ).zone;
     for (const entity of zone.entities) {
       if (!entity.strikeable) continue;
       const ex = entity.tx * TILE_SIZE;
@@ -741,7 +783,10 @@ export function GameWorldCanvas({
   useEffect(() => {
     const findNearest = (): WorldEntity | null => {
       const st = stateRef.current;
-      const zone = WORLD_ZONES[st.zoneId] ?? WORLD_ZONES.ashford_outskirts;
+      const zone = resolveActiveZone(
+        st.zoneId,
+        propsRef.current.dungeonState
+      ).zone;
       let best: WorldEntity | null = null;
       let bestDist = 46;
       for (const entity of zone.entities) {
@@ -836,10 +881,82 @@ export function GameWorldCanvas({
 
       const st = stateRef.current;
       const p = propsRef.current;
-      const zone = WORLD_ZONES[st.zoneId] ?? WORLD_ZONES.ashford_outskirts;
+      const { zone, dartEmitters } = resolveActiveZone(
+        st.zoneId,
+        p.dungeonState
+      );
 
       if (p.isModalOpen) {
         st.keys.clear();
+      }
+
+      if (st.trapCooldown > 0) {
+        st.trapCooldown = Math.max(0, st.trapCooldown - dt);
+      }
+
+      // Dungeon Traps & Dart Emitters
+      if (!p.isModalOpen) {
+        const curTx = Math.floor(st.x / TILE_SIZE);
+        const curTy = Math.floor(st.y / TILE_SIZE);
+        const curTile = zone.grid[curTy]?.[curTx];
+        if (
+          curTile &&
+          curTile !== 'chasm' &&
+          curTile !== 'spike_trap' &&
+          st.z === 0
+        ) {
+          st.lastSafePos = { x: st.x, y: st.y };
+        }
+        if (st.trapCooldown <= 0) {
+          if (curTile === 'chasm' && st.z < 6) {
+            st.trapCooldown = 1.0;
+            st.x = st.lastSafePos.x;
+            st.y = st.lastSafePos.y;
+            p.onPlayerDamaged(12);
+            st.feedbacks.push({
+              x: st.x,
+              y: st.y - 16,
+              text: '-12 CHASM!',
+              color: '#E55A4A',
+              life: 0.9,
+            });
+          } else if (
+            curTile === 'spike_trap' &&
+            Math.floor(now / 1400) % 2 === 1 &&
+            st.z < 6
+          ) {
+            st.trapCooldown = 0.9;
+            p.onPlayerDamaged(10);
+            st.feedbacks.push({
+              x: st.x,
+              y: st.y - 16,
+              text: '-10 SPIKES!',
+              color: '#E55A4A',
+              life: 0.85,
+            });
+          }
+        }
+
+        for (const emitter of dartEmitters) {
+          const prevT = st.dartTimers.get(emitter.id) ?? emitter.phaseOffset;
+          const nextT = prevT + dt;
+          if (nextT >= emitter.intervalSec) {
+            st.dartTimers.set(emitter.id, nextT - emitter.intervalSec);
+            st.projectiles.push({
+              x: (emitter.tx + 0.5) * TILE_SIZE,
+              y: (emitter.ty + 0.5) * TILE_SIZE,
+              vx: emitter.dirX * 165,
+              vy: emitter.dirY * 165,
+              damage: emitter.damage,
+              fromPlayer: false,
+              color: '#D96B27',
+              radius: 4,
+              life: 2.2,
+            });
+          } else {
+            st.dartTimers.set(emitter.id, nextT);
+          }
+        }
       }
 
       // Cooldowns
@@ -1347,7 +1464,7 @@ export function GameWorldCanvas({
         for (let ty = startRow; ty <= endRow; ty++) {
           for (let tx = startCol; tx <= endCol; tx++) {
             const tile = zone.grid[ty]?.[tx] ?? 'grass';
-            drawTile(ctx, tile, tx * TILE_SIZE, ty * TILE_SIZE, tx, ty);
+            drawTile(ctx, tile, tx * TILE_SIZE, ty * TILE_SIZE, tx, ty, now);
           }
         }
 

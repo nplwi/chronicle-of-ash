@@ -1,7 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { sfxEngine } from '../../core/audio/sfxEngine';
 import { ITEM_TEMPLATES } from '../../core/data/items';
+import { COOKING_RECIPES, cookMeal } from '../../core/engine/cookingEngine';
+import { DUNGEON_DEFS } from '../../core/engine/dungeonEngine';
 import {
   CRAFTING_RECIPES,
   craftRecipe,
@@ -57,6 +59,7 @@ interface InteractionModalProps {
   onApplyOutcome: (input: WorldOutcomeInput) => Promise<void>;
   onUpdateSlot: (updater: (slot: SaveSlotData) => SaveSlotData) => Promise<void>;
   onDiscoverRace: (raceId: RaceId) => Promise<void>;
+  onRetire?: () => Promise<void>;
 }
 
 const BOOK_STOCK: { key: keyof typeof ITEM_TEMPLATES; basePrice: number }[] = [
@@ -81,11 +84,29 @@ export function InteractionModal({
   onApplyOutcome,
   onUpdateSlot,
   onDiscoverRace,
+  onRetire,
 }: InteractionModalProps) {
   const [travelNotice, setTravelNotice] = useState<string | null>(null);
   const [stallPriceInput, setStallPriceInput] = useState<number>(15);
   const [benchTab, setBenchTab] = useState<'craft' | 'enchant'>('craft');
   const [crimeResult, setCrimeResult] = useState<string | null>(null);
+  const [isFishingCasting, setIsFishingCasting] = useState(false);
+  const [fishingCursor, setFishingCursor] = useState(50);
+  const [fishingResult, setFishingResult] = useState<string | null>(null);
+  const [confirmRetire, setConfirmRetire] = useState(false);
+
+  useEffect(() => {
+    if (!isFishingCasting) return;
+    let raf = 0;
+    const start = performance.now();
+    const tick = (now: number) => {
+      const t = (now - start) / 1000;
+      setFishingCursor(50 + Math.sin(t * 4.4) * 48);
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [isFishingCasting]);
 
   if (!entity) return null;
 
@@ -1557,6 +1578,54 @@ export function InteractionModal({
                   })}
                 </div>
               </div>
+
+              {/* Hearth Cooking */}
+              <div className="border-t border-[#C8BFA8] pt-3">
+                <h4 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#5C5346]">
+                  Tavern Hearth &amp; Cooking (Timed Buff Meals)
+                </h4>
+                <div className="space-y-1.5">
+                  {COOKING_RECIPES.map((recipe) => {
+                    const canCook = recipe.ingredients.every((ing) => {
+                      const owned = inventory.items
+                        .filter((i) => i.templateId === ing.templateId)
+                        .reduce((acc, i) => acc + i.quantity, 0);
+                      return owned >= ing.count;
+                    });
+                    return (
+                      <button
+                        key={recipe.id}
+                        type="button"
+                        disabled={!canCook}
+                        onClick={() => {
+                          sfxEngine.playCoin();
+                          void onUpdateSlot((s) => cookMeal(s, recipe));
+                        }}
+                        className="w-full border border-[#C8BFA8] bg-[#EAE2D3] px-3 py-1.5 text-left text-xs text-[#1E1B18] hover:border-[#A67C37] disabled:opacity-45"
+                      >
+                        <div className="flex justify-between font-semibold">
+                          <span>{recipe.name}</span>
+                          <span className="font-mono text-[#3A5A40]">
+                            {recipe.hoursCost}h
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-[#5C5346]">
+                          Needs:{' '}
+                          {recipe.ingredients
+                            .map(
+                              (ing) =>
+                                `${ing.count}x ${ITEM_TEMPLATES[ing.templateId]?.name ?? ing.templateId}`
+                            )
+                            .join(', ')}
+                        </div>
+                        <div className="font-mono text-[10px] text-[#8B2635]">
+                          {recipe.description}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
           )}
 
@@ -1630,6 +1699,338 @@ export function InteractionModal({
                 1h &middot; -10 STA &middot; -5% Satiety
               </div>
             </button>
+          )}
+
+          {entity.kind === 'fishing_spot' && (() => {
+            const hasRod = inventory.items.some(
+              (i) => i.templateId === 'fishing_rod' || i.toolKind === 'rod'
+            );
+            const handleReel = async () => {
+              setIsFishingCasting(false);
+              const distFromCenter = Math.abs(fishingCursor - 50);
+              const isShadowport = currentCityId === 'shadowport';
+              let fishTpl = ITEM_TEMPLATES.river_minnow;
+              if (distFromCenter <= 12) {
+                fishTpl = isShadowport
+                  ? ITEM_TEMPLATES.abyssal_eel
+                  : ITEM_TEMPLATES.silver_salmon;
+              } else if (distFromCenter <= 26) {
+                fishTpl = ITEM_TEMPLATES.ash_trout;
+              }
+              sfxEngine.playCoin();
+              setFishingResult(`Caught 1x ${fishTpl.name}!`);
+              await onApplyOutcome({
+                hoursCost: 1,
+                staminaDelta: -6,
+                hungerDelta: -3,
+                xpDelta: 15,
+                category: 'labor',
+                chronicleText: `Fished at ${entity.name} and reeled in a ${fishTpl.name}.`,
+                addItem: { ...fishTpl, quantity: 1 },
+              });
+            };
+            return (
+              <div className="space-y-3">
+                {!hasRod ? (
+                  <p className="border border-[#8B2635]/40 bg-[#8B2635]/10 p-3 text-xs text-[#8B2635]">
+                    You need an <strong>Ashwood Fishing Rod</strong> (sold by
+                    General Merchants in Ashford or Shadowport) to fish here.
+                  </p>
+                ) : (
+                  <>
+                    <p className="text-xs text-[#5C5346]">
+                      Cast your line and click <strong>REEL NOW</strong> when the
+                      bobber crosses the golden center zone for prized catches!
+                    </p>
+                    <div className="relative h-7 border border-[#7A5C29] bg-[#1E1B18]">
+                      <div
+                        className="absolute inset-y-0 bg-[#3A5A40]/55"
+                        style={{ left: '24%', width: '52%' }}
+                      />
+                      <div
+                        className="absolute inset-y-0 bg-[#A67C37]/75"
+                        style={{ left: '38%', width: '24%' }}
+                      />
+                      <div
+                        className="absolute top-0 bottom-0 w-1.5 -translate-x-1/2 bg-[#F4EFE6] shadow-[0_0_6px_#F4EFE6]"
+                        style={{ left: `${fishingCursor}%` }}
+                      />
+                    </div>
+                    {fishingResult && (
+                      <div className="border border-[#3A5A40] bg-[#3A5A40]/15 px-3 py-1.5 font-mono text-xs font-semibold text-[#3A5A40]">
+                        {fishingResult}
+                      </div>
+                    )}
+                    {!isFishingCasting ? (
+                      <button
+                        type="button"
+                        disabled={stamina < 6}
+                        onClick={() => {
+                          setFishingResult(null);
+                          setIsFishingCasting(true);
+                        }}
+                        className="w-full border border-[#3A5A40] bg-[#3A5A40] px-4 py-2 text-xs font-semibold text-[#F4EFE6] hover:bg-[#2F4A34] disabled:opacity-45"
+                      >
+                        Cast Line (1h &middot; -6 STA)
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => void handleReel()}
+                        className="w-full border border-[#8B2635] bg-[#8B2635] px-4 py-2 font-display text-xs font-bold tracking-widest text-[#F4EFE6] uppercase hover:bg-[#6E1C28]"
+                      >
+                        REEL NOW!
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+            );
+          })()}
+
+          {entity.kind === 'dungeon_entrance' && (() => {
+            const dungeonId =
+              entity.id === 'dungeon_abyssal_sanctum'
+                ? 'abyssal_sanctum'
+                : 'forgotten_crypt';
+            const meta = DUNGEON_DEFS[dungeonId];
+            return (
+              <div className="space-y-3">
+                <p className="text-xs text-[#5C5346]">
+                  <strong>{meta.name}</strong> ({meta.levelRange}) spans{' '}
+                  {meta.maxFloors} trap-lined floors with spike traps, floor
+                  chasms (leap with <kbd className="font-mono">Space</kbd>),
+                  dart walls, locked iron gates, and a Floor-5 Guardian Boss.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void onUpdateSlot((s) => ({
+                      ...s,
+                      worldState: {
+                        ...s.worldState,
+                        currentLocationId: `dungeon_${dungeonId}_f1`,
+                        dungeonState: {
+                          dungeonId,
+                          floor: 1,
+                          leverPulled: false,
+                          clearedChests: [],
+                        },
+                      },
+                      chronicles: [
+                        {
+                          id: `chronicle-${s.slotId}-dng-${Date.now()}`,
+                          day: s.worldState.day,
+                          hour: s.worldState.hour,
+                          locationId: `dungeon_${dungeonId}_f1`,
+                          category: 'travel' as const,
+                          text: `Descended into ${meta.name} (Floor 1).`,
+                        },
+                        ...s.chronicles,
+                      ].slice(0, 100),
+                    }));
+                    onClose();
+                  }}
+                  className="w-full border border-[#8B2635] bg-[#8B2635] px-4 py-2.5 font-display text-xs font-bold tracking-wider text-[#F4EFE6] uppercase hover:bg-[#6E1C28]"
+                >
+                  Enter Floor 1
+                </button>
+              </div>
+            );
+          })()}
+
+          {entity.kind === 'dungeon_lever' && (
+            <div className="space-y-3">
+              <p className="text-xs text-[#5C5346]">
+                {worldState.dungeonState?.leverPulled
+                  ? 'The iron lever is already thrown; the eastern vault gate stands open.'
+                  : 'An ancient iron lever connected by chains to the eastern stone gate.'}
+              </p>
+              {!worldState.dungeonState?.leverPulled && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    sfxEngine.playSwing();
+                    void onUpdateSlot((s) =>
+                      s.worldState.dungeonState
+                        ? {
+                            ...s,
+                            worldState: {
+                              ...s.worldState,
+                              dungeonState: {
+                                ...s.worldState.dungeonState,
+                                leverPulled: true,
+                              },
+                            },
+                          }
+                        : s
+                    );
+                    onClose();
+                  }}
+                  className="w-full border border-[#3A5A40] bg-[#3A5A40] px-4 py-2 text-xs font-semibold text-[#F4EFE6] hover:bg-[#2F4A34]"
+                >
+                  Pull Iron Lever (Unlock Eastern Gate)
+                </button>
+              )}
+            </div>
+          )}
+
+          {entity.kind === 'dungeon_chest' && (
+            <button
+              type="button"
+              onClick={() => {
+                const floor = worldState.dungeonState?.floor ?? 1;
+                const goldGain = 25 + floor * 22;
+                const lootTpl =
+                  floor >= 4
+                    ? ITEM_TEMPLATES.cursed_relic
+                    : ITEM_TEMPLATES.monster_core;
+                sfxEngine.playCoin();
+                void onUpdateSlot((s) => {
+                  const d = s.worldState.dungeonState;
+                  if (!d) return s;
+                  return {
+                    ...s,
+                    worldState: {
+                      ...s.worldState,
+                      dungeonState: {
+                        ...d,
+                        clearedChests: [...(d.clearedChests ?? []), entity.id],
+                      },
+                    },
+                    inventory: {
+                      ...s.inventory,
+                      gold: s.inventory.gold + goldGain,
+                      items: mergeInventoryItem(
+                        s.inventory.items,
+                        { ...lootTpl, quantity: 1 },
+                        s.slotId
+                      ),
+                    },
+                    chronicles: [
+                      {
+                        id: `chronicle-${s.slotId}-chest-${Date.now()}`,
+                        day: s.worldState.day,
+                        hour: s.worldState.hour,
+                        locationId: s.worldState.currentLocationId,
+                        category: 'combat' as const,
+                        text: `Plundered ${entity.name}: +${goldGain}g and 1x ${lootTpl.name}.`,
+                      },
+                      ...s.chronicles,
+                    ].slice(0, 100),
+                  };
+                });
+                onClose();
+              }}
+              className="w-full border border-[#A67C37] bg-[#A67C37] px-4 py-2.5 text-xs font-semibold text-[#F4EFE6] hover:bg-[#8E682B]"
+            >
+              Open Relic Chest (+Gold &amp; Core/Relic)
+            </button>
+          )}
+
+          {entity.kind === 'dungeon_stairs' && (
+            <button
+              type="button"
+              onClick={() => {
+                void onUpdateSlot((s) => {
+                  const d = s.worldState.dungeonState;
+                  if (!d) return s;
+                  const nextFloor = d.floor + 1;
+                  return {
+                    ...s,
+                    worldState: {
+                      ...s.worldState,
+                      currentLocationId: `dungeon_${d.dungeonId}_f${nextFloor}`,
+                      dungeonState: {
+                        ...d,
+                        floor: nextFloor,
+                        leverPulled: false,
+                      },
+                    },
+                  };
+                });
+                onClose();
+              }}
+              className="w-full border border-[#1E1B18] bg-[#1E1B18] px-4 py-2.5 text-xs font-semibold text-[#F4EFE6] hover:bg-[#8B2635]"
+            >
+              Descend to Floor {(worldState.dungeonState?.floor ?? 1) + 1}
+            </button>
+          )}
+
+          {entity.kind === 'dungeon_exit' && (
+            <button
+              type="button"
+              onClick={() => {
+                void onUpdateSlot((s) => {
+                  const d = s.worldState.dungeonState;
+                  const meta = d
+                    ? DUNGEON_DEFS[d.dungeonId]
+                    : DUNGEON_DEFS.forgotten_crypt;
+                  return {
+                    ...s,
+                    worldState: {
+                      ...s.worldState,
+                      currentLocationId:
+                        meta?.exitZoneId ?? 'whispering_woods',
+                      dungeonState: null,
+                    },
+                  };
+                });
+                onClose();
+              }}
+              className="w-full border border-[#3A5A40] bg-[#3A5A40] px-4 py-2.5 text-xs font-semibold text-[#F4EFE6] hover:bg-[#2F4A34]"
+            >
+              Climb Out to Surface
+            </button>
+          )}
+
+          {entity.kind === 'town_hall' && (
+            <div className="space-y-3">
+              <p className="text-xs text-[#5C5346]">
+                Travelers of <strong>Level 15+</strong> may permanently retire
+                their character here, enshrining their portrait, stats, wealth,
+                and full Chronicle in the Account Hall of Fame.
+              </p>
+              {character.level < 15 ? (
+                <div className="border border-[#C8BFA8] bg-[#EAE2D3] p-3 text-xs italic text-[#5C5346]">
+                  Requires Level 15 (Currently Level {character.level}).
+                </div>
+              ) : !confirmRetire ? (
+                <button
+                  type="button"
+                  onClick={() => setConfirmRetire(true)}
+                  className="w-full border border-[#A67C37] bg-[#A67C37] px-4 py-2.5 font-display text-xs font-bold tracking-wider text-[#F4EFE6] uppercase hover:bg-[#8E682B]"
+                >
+                  Retire &amp; Enshrine in Hall of Fame
+                </button>
+              ) : (
+                <div className="space-y-2 border border-[#8B2635] bg-[#8B2635]/10 p-3">
+                  <p className="text-xs font-semibold text-[#8B2635]">
+                    This permanently seals this Ledger as Retired and returns you
+                    to the Title Screen. Continue?
+                  </p>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        if (onRetire) void onRetire();
+                      }}
+                      className="flex-1 bg-[#8B2635] px-3 py-1.5 text-xs font-semibold text-[#F4EFE6]"
+                    >
+                      Confirm Retirement
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmRetire(false)}
+                      className="flex-1 border border-[#C8BFA8] bg-[#F4EFE6] px-3 py-1.5 text-xs text-[#1E1B18]"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           )}
         </div>
       </div>

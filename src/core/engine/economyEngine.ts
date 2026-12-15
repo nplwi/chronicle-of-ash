@@ -113,6 +113,7 @@ export function createDefaultCityMarket(
         traveler_boots: makeListing('traveler_boots', 24, 3),
         healing_potion: makeListing('healing_potion', 18, 5),
         stale_bread: makeListing('stale_bread', 4, 10),
+        root_turnip: makeListing('root_turnip', 3, 8),
       },
     };
   }
@@ -133,6 +134,7 @@ export function createDefaultCityMarket(
         book_necromancy: makeListing('book_necromancy', 45, 2),
         book_flame: makeListing('book_flame', 34, 2),
         book_stealth: makeListing('book_stealth', 24, 2),
+        fishing_rod: makeListing('fishing_rod', 24, 2),
       },
     };
   }
@@ -148,6 +150,8 @@ export function createDefaultCityMarket(
       timber: makeListing('timber', 6, 10),
       wild_herbs: makeListing('wild_herbs', 7, 8),
       broom: makeListing('broom', 12, 4),
+      fishing_rod: makeListing('fishing_rod', 22, 3),
+      root_turnip: makeListing('root_turnip', 4, 10),
       rusty_hatchet: makeListing('rusty_hatchet', 18, 4),
       chipped_pickaxe: makeListing('chipped_pickaxe', 20, 4),
       rusty_shortsword: makeListing('rusty_shortsword', 28, 3),

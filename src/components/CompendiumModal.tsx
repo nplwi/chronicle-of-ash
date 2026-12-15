@@ -28,7 +28,7 @@ function MonsterPreviewCanvas({ arch }: { arch: MonsterArchetype }) {
     drawMonsterSprite(ctx, {
       archetypeId: arch.id,
       x: 28,
-      y: 38,
+      y: arch.isBoss ? 43 : 38,
       hp: arch.maxHp,
       maxHp: arch.maxHp,
       name: arch.name,

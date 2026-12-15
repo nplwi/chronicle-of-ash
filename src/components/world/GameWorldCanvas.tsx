@@ -14,7 +14,7 @@ import type {
   RaceId,
   ToolKind,
 } from '../../core/types/saveSlot';
-import { TILE_COLLISION, TILE_SIZE, type WorldEntity } from '../../core/world/ashfordMap';
+import { TILE_COLLISION, TILE_SIZE, type TileType, type WorldEntity } from '../../core/world/ashfordMap';
 import {
   MONSTER_ARCHETYPES,
   type MonsterArchetype,
@@ -24,11 +24,14 @@ import { WORLD_ZONES, type ZoneDefinition } from '../../core/world/zones';
 import {
   drawCompanion,
   drawEntity,
+  drawFenceTileYSorted,
   drawPlayer,
   drawPortal,
   drawProjectile,
+  drawStructureTileYSorted,
   drawTile,
   drawTownGuard,
+  getRegionPalette,
   type FacingDir,
 } from './pixelArtRenderer';
 
@@ -1461,10 +1464,21 @@ export function GameWorldCanvas({
           Math.ceil((camY + p.viewport.h) / TILE_SIZE)
         );
 
+        const palette = getRegionPalette(zone.id);
         for (let ty = startRow; ty <= endRow; ty++) {
           for (let tx = startCol; tx <= endCol; tx++) {
             const tile = zone.grid[ty]?.[tx] ?? 'grass';
-            drawTile(ctx, tile, tx * TILE_SIZE, ty * TILE_SIZE, tx, ty, now);
+            drawTile(
+              ctx,
+              tile,
+              tx * TILE_SIZE,
+              ty * TILE_SIZE,
+              tx,
+              ty,
+              now,
+              zone.grid,
+              palette
+            );
           }
         }
 
@@ -1491,10 +1505,43 @@ export function GameWorldCanvas({
 
         type Renderable =
           | { kind: 'entity'; y: number; entity: WorldEntity }
+          | { kind: 'fence'; y: number; tx: number; ty: number }
+          | { kind: 'structure'; y: number; tx: number; ty: number; tile: TileType }
           | { kind: 'monster'; y: number; monster: ActiveMonster }
           | { kind: 'guard'; y: number; guard: GuardActor }
           | { kind: 'companion'; y: number; actor: CompanionActor; comp: CompanionState }
           | { kind: 'player'; y: number };
+
+        const ySortedTiles: Renderable[] = [];
+        for (let ty = startRow; ty <= endRow; ty++) {
+          for (let tx = startCol; tx <= endCol; tx++) {
+            const t = zone.grid[ty]?.[tx];
+            if (t === 'fence') {
+              ySortedTiles.push({
+                kind: 'fence',
+                y: (ty + 0.72) * TILE_SIZE,
+                tx,
+                ty,
+              });
+            } else if (
+              t === 'tavern_wall' ||
+              t === 'tavern_roof' ||
+              t === 'tavern_door' ||
+              t === 'warehouse_roof' ||
+              t === 'warehouse_wall' ||
+              t === 'kiln' ||
+              t === 'stall'
+            ) {
+              ySortedTiles.push({
+                kind: 'structure',
+                y: (ty + 0.92) * TILE_SIZE,
+                tx,
+                ty,
+                tile: t,
+              });
+            }
+          }
+        }
 
         const companionRenderables: Renderable[] = p.companions
           .map((comp) => {
@@ -1506,9 +1553,13 @@ export function GameWorldCanvas({
           .filter((x): x is Extract<Renderable, { kind: 'companion' }> => Boolean(x));
 
         const renderables: Renderable[] = [
+          ...ySortedTiles,
           ...zone.entities.map((entity) => ({
             kind: 'entity' as const,
-            y: entity.ty * TILE_SIZE,
+            y:
+              entity.kind === 'tree'
+                ? (entity.ty + 0.35) * TILE_SIZE
+                : entity.ty * TILE_SIZE,
             entity,
           })),
           ...st.monsters
@@ -1532,13 +1583,34 @@ export function GameWorldCanvas({
           BASE_SWING_DURATION / p.derivedStats.swingSpeedMultiplier;
 
         for (const item of renderables) {
-          if (item.kind === 'entity') {
+          if (item.kind === 'fence') {
+            drawFenceTileYSorted(
+              ctx,
+              item.tx * TILE_SIZE,
+              item.ty * TILE_SIZE,
+              item.tx,
+              item.ty,
+              zone.grid
+            );
+          } else if (item.kind === 'structure') {
+            drawStructureTileYSorted(
+              ctx,
+              item.tile,
+              item.tx * TILE_SIZE,
+              item.ty * TILE_SIZE,
+              item.tx,
+              item.ty,
+              palette,
+              now
+            );
+          } else if (item.kind === 'entity') {
             drawEntity(
               ctx,
               item.entity,
               now,
               item.entity.id === nearestId,
-              st.hitFlashes.has(item.entity.id)
+              st.hitFlashes.has(item.entity.id),
+              palette
             );
           } else if (item.kind === 'guard') {
             const isNight = p.worldHour >= 19 || p.worldHour < 6;

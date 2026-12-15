@@ -33,17 +33,45 @@ export function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
 
+const COMPACT_SUFFIXES: [number, string][] = [
+  [1e33, 'Dc'],
+  [1e30, 'No'],
+  [1e27, 'Oc'],
+  [1e24, 'Sp'],
+  [1e21, 'Sx'],
+  [1e18, 'Qn'],
+  [1e15, 'Qd'],
+  [1e12, 'T'],
+  [1e9, 'B'],
+  [1e6, 'M'],
+  [1e3, 'K'],
+];
+
+export function formatCompactNumber(
+  amount: number,
+  compactThreshold = 10_000
+): string {
+  if (!Number.isFinite(amount)) return '0';
+  const abs = Math.abs(amount);
+  const sign = amount < 0 ? '-' : '';
+  if (abs < compactThreshold) {
+    return `${sign}${Math.round(abs).toLocaleString()}`;
+  }
+  for (const [div, suffix] of COMPACT_SUFFIXES) {
+    if (abs >= div) {
+      const scaled = (abs / div).toFixed(2).replace(/\.?0+$/, '');
+      return `${sign}${scaled}${suffix}`;
+    }
+  }
+  return `${sign}${Math.round(abs).toLocaleString()}`;
+}
+
 export function formatGold(amount: number): string {
   if (!Number.isFinite(amount)) return '0g';
   const abs = Math.abs(amount);
-  const sign = amount < 0 ? '-' : '';
-  const fmt = (n: number, suffix: string) =>
-    `${sign}${n.toFixed(2).replace(/\.?0+$/, '')}${suffix}g`;
-
-  if (abs >= 1e12) return fmt(abs / 1e12, 'T');
-  if (abs >= 1e9) return fmt(abs / 1e9, 'B');
-  if (abs >= 1e6) return fmt(abs / 1e6, 'M');
-  if (abs >= 100_000) return fmt(abs / 1e3, 'K');
+  if (abs >= 1e3) {
+    return `${formatCompactNumber(amount, 10_000)}${abs >= 10_000 ? ' g' : 'g'}`;
+  }
   return `${Math.round(amount).toLocaleString()}g`;
 }
 
@@ -439,6 +467,39 @@ export function upgradeSkillPoint(
   };
 }
 
+export function resolveSkillAndItemHotbars(character: {
+  hotbar?: (string | null)[];
+  skillHotbar?: (string | null)[];
+}): { itemHotbar: (string | null)[]; skillHotbar: (string | null)[] } {
+  const rawItem = Array.isArray(character?.hotbar)
+    ? character.hotbar
+    : [null, null, 'item:stale_bread', 'item:linen_bandage'];
+  const rawSkill = Array.isArray(character?.skillHotbar)
+    ? character.skillHotbar
+    : [null, null, null];
+
+  const skillHotbar: (string | null)[] = [0, 1, 2].map((i) => {
+    const val = rawSkill[i];
+    if (typeof val !== 'string' || !val.trim()) return null;
+    return val.startsWith('skill:') ? val.slice(6) : val;
+  });
+
+  const itemHotbar: (string | null)[] = [0, 1, 2, 3].map((idx) => {
+    const val = rawItem[idx];
+    if (typeof val !== 'string' || !val.trim()) return null;
+    if (val.startsWith('skill:')) {
+      const sid = val.slice(6);
+      if (sid && !skillHotbar.includes(sid)) {
+        const emptyIdx = skillHotbar.findIndex((s) => s === null);
+        if (emptyIdx >= 0) skillHotbar[emptyIdx] = sid;
+      }
+      return null;
+    }
+    return val.startsWith('item:') ? val : null;
+  });
+  return { itemHotbar, skillHotbar };
+}
+
 export function grantSkill(
   slot: SaveSlotData,
   skillId: string,
@@ -450,13 +511,12 @@ export function grantSkill(
   const alreadyKnown = Boolean(slot.character.skills[skillId]);
   if (alreadyKnown) return slot;
 
-  const nextHotbar = [...(slot.character.hotbar ?? [null, null, null, null])];
-  if (def.kind === 'active') {
-    const entry = `skill:${def.id}`;
-    if (!nextHotbar.includes(entry)) {
-      const emptyIdx = nextHotbar.findIndex((s) => s === null);
-      if (emptyIdx >= 0) nextHotbar[emptyIdx] = entry;
-    }
+  const { itemHotbar, skillHotbar } = resolveSkillAndItemHotbars(
+    slot.character
+  );
+  if (def.kind === 'active' && !skillHotbar.includes(def.id)) {
+    const emptyIdx = skillHotbar.findIndex((s) => s === null);
+    if (emptyIdx >= 0) skillHotbar[emptyIdx] = def.id;
   }
 
   const entry: ChronicleEntry = {
@@ -473,7 +533,8 @@ export function grantSkill(
     updatedAt: new Date().toISOString(),
     character: {
       ...slot.character,
-      hotbar: nextHotbar,
+      hotbar: itemHotbar,
+      skillHotbar,
       skills: {
         ...slot.character.skills,
         [skillId]: {
@@ -714,11 +775,21 @@ export function useInventoryItem(
       : `Used ${item.name}.`,
   };
 
+  const stillHasTemplate = nextItems.some(
+    (i) => i.templateId === item.templateId
+  );
+  const nextHotbar = stillHasTemplate
+    ? slot.character.hotbar
+    : (slot.character.hotbar ?? []).map((entry) =>
+        entry === `item:${item.templateId}` ? null : entry
+      );
+
   return {
     ...slot,
     updatedAt: new Date().toISOString(),
     character: {
       ...slot.character,
+      hotbar: nextHotbar,
       activeBuffs: nextBuffs,
       vitals: {
         ...slot.character.vitals,
@@ -752,9 +823,22 @@ export function dropInventoryItem(
     .map((i) => (i.id === itemId ? { ...i, quantity: i.quantity - 1 } : i))
     .filter((i) => i.quantity > 0);
 
+  const stillHasTemplate = nextItems.some(
+    (i) => i.templateId === item.templateId
+  );
+  const nextHotbar = stillHasTemplate
+    ? slot.character.hotbar
+    : (slot.character.hotbar ?? []).map((entry) =>
+        entry === `item:${item.templateId}` ? null : entry
+      );
+
   return {
     ...slot,
     updatedAt: new Date().toISOString(),
+    character: {
+      ...slot.character,
+      hotbar: nextHotbar,
+    },
     inventory: {
       ...slot.inventory,
       items: nextItems,

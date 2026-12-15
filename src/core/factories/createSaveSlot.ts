@@ -93,6 +93,7 @@ export function createInitialSaveSlot(
       trainingQuests: {},
       monsterKills: 0,
       hotbar: [null, null, 'item:stale_bread', 'item:linen_bandage'],
+      skillHotbar: [null, null, null],
       activeBuffs: [],
     },
     inventory: {

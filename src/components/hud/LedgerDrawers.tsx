@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Award,
   Backpack,
-  BookOpen,
   Crown,
   Footprints,
   Hand,
@@ -16,15 +16,20 @@ import {
   X,
 } from 'lucide-react';
 import { sfxEngine } from '../../core/audio/sfxEngine';
+import { ITEM_TEMPLATES } from '../../core/data/items';
 import { RACE_BY_ID } from '../../core/data/races';
 import { SKILL_BY_ID } from '../../core/data/skills';
 import { computeDerivedStats } from '../../core/engine/derivedStats';
 import {
   formatGold,
   getInventoryWeight,
+  resolveSkillAndItemHotbars,
   xpToNextLevel,
 } from '../../core/engine/worldActions';
-import { getTierBorderColor } from '../../core/render/itemIcons';
+import {
+  getTierBorderColor,
+  getTierTextColor,
+} from '../../core/render/itemIcons';
 import type {
   EquipmentSlot,
   InventoryItem,
@@ -32,7 +37,10 @@ import type {
   StatKey,
 } from '../../core/types/saveSlot';
 import { useSlotManager } from '../../store/useSlotManager';
-import { ItemIconCanvas, PlayerPortraitCanvas } from './PixelPreviews';
+import {
+  ItemIconCanvas,
+  PlayerPortraitCanvas,
+} from './PixelPreviews';
 
 export type DrawerTab = 'character' | 'inventory' | 'chronicle' | null;
 
@@ -114,34 +122,170 @@ export function LedgerDrawers({ activeTab, slot, onClose }: LedgerDrawersProps) 
     updateSlot,
   } = useSlotManager();
 
-  const [hoveredEquipItem, setHoveredEquipItem] =
-    useState<InventoryItem | null>(null);
+  const [hoveredItem, setHoveredItem] = useState<InventoryItem | null>(null);
+  const [tooltipPos, setTooltipPos] = useState<{ x: number; y: number }>({
+    x: 0,
+    y: 0,
+  });
+  const [clampedPos, setClampedPos] = useState<{ left: number; top: number }>({
+    left: 12,
+    top: 12,
+  });
+  const tooltipRef = useRef<HTMLDivElement | null>(null);
   const [bioMode, setBioMode] = useState(false);
+  const [selectedQuickSlotIdx, setSelectedQuickSlotIdx] = useState<
+    number | null
+  >(null);
+  const [dragPayload, setDragPayload] = useState<
+    | { source: 'pack'; templateId: string }
+    | { source: 'quick'; idx: number }
+    | null
+  >(null);
+
+  useEffect(() => {
+    if (activeTab !== 'inventory') {
+      setHoveredItem(null);
+      setSelectedQuickSlotIdx(null);
+      setDragPayload(null);
+    }
+  }, [activeTab]);
+
+  useLayoutEffect(() => {
+    if (!hoveredItem) return;
+    const el = tooltipRef.current;
+    const w = el ? el.offsetWidth : 280;
+    const h = el ? el.offsetHeight : 190;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+
+    let left =
+      tooltipPos.x + w + 16 > vw ? tooltipPos.x - w - 14 : tooltipPos.x + 14;
+    let top =
+      tooltipPos.y + h + 16 > vh ? tooltipPos.y - h - 14 : tooltipPos.y + 14;
+
+    left = Math.max(12, Math.min(vw - w - 12, left));
+    top = Math.max(12, Math.min(vh - h - 12, top));
+    setClampedPos({ left, top });
+  }, [hoveredItem, tooltipPos]);
+
+  const isQuickSlotEligible = (item: InventoryItem) =>
+    item.category === 'consumable' ||
+    item.category === 'tool' ||
+    item.category === 'book' ||
+    Boolean(
+      item.restoreHp ||
+        item.restoreMp ||
+        item.restoreStamina ||
+        item.restoreHunger
+    );
+
+  const assignItemToQuickSlot = (templateId: string, targetIdx: number) => {
+    void updateSlot((s) => {
+      const resolved = resolveSkillAndItemHotbars(s.character);
+      const entry = `item:${templateId}`;
+      const nextBar = [...resolved.itemHotbar];
+      const existingIdx = nextBar.indexOf(entry);
+      if (existingIdx >= 0 && existingIdx !== targetIdx) {
+        nextBar[existingIdx] = nextBar[targetIdx];
+      }
+      nextBar[targetIdx] = entry;
+      return {
+        ...s,
+        character: {
+          ...s.character,
+          hotbar: nextBar,
+          skillHotbar: resolved.skillHotbar,
+        },
+      };
+    });
+  };
+
+  useEffect(() => {
+    if (activeTab !== 'inventory') return;
+    const items = slot?.inventory?.items ?? [];
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!['1', '2', '3', '4'].includes(e.key)) return;
+      if (!hoveredItem) return;
+      const inPack = items.some((i) => i.id === hoveredItem.id);
+      if (!inPack || !isQuickSlotEligible(hoveredItem)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      assignItemToQuickSlot(hoveredItem.templateId, Number(e.key) - 1);
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  });
 
   if (!activeTab) return null;
 
   const { character, inventory, chronicles } = slot;
+  const safeItems = Array.isArray(inventory?.items) ? inventory.items : [];
+  const safeEquipped = inventory?.equipped ?? {};
   const raceName = RACE_BY_ID[character.race]?.name ?? character.race;
   const nextLevelXp = xpToNextLevel(character.level);
-  const totalWeight = getInventoryWeight(inventory.items);
+  const totalWeight = getInventoryWeight(safeItems);
   const derived = computeDerivedStats(slot);
-  const itemById = new Map(inventory.items.map((item) => [item.id, item]));
+  const itemById = new Map(safeItems.map((item) => [item.id, item]));
   const equippedItemIds = new Set(
-    Object.values(inventory.equipped).filter((id): id is string => Boolean(id))
+    Object.values(safeEquipped).filter((id): id is string => Boolean(id))
   );
 
-  const mainHandItem = inventory.equipped.mainHand
-    ? itemById.get(inventory.equipped.mainHand)
+  const mainHandItem = safeEquipped.mainHand
+    ? itemById.get(safeEquipped.mainHand)
     : undefined;
   const equippedTool = mainHandItem?.toolKind ?? null;
 
-  const bindSkillToHotbar = (skillId: string, slotIdx: number) => {
+  const { itemHotbar, skillHotbar } = resolveSkillAndItemHotbars(character);
+
+  const swapQuickSlots = (fromIdx: number, toIdx: number) => {
+    if (fromIdx === toIdx) return;
     void updateSlot((s) => {
-      const nextHotbar = [...(s.character.hotbar ?? [null, null, null, null])];
-      nextHotbar[slotIdx] = `skill:${skillId}`;
+      const resolved = resolveSkillAndItemHotbars(s.character);
+      const nextBar = [...resolved.itemHotbar];
+      const tmp = nextBar[fromIdx];
+      nextBar[fromIdx] = nextBar[toIdx];
+      nextBar[toIdx] = tmp;
       return {
         ...s,
-        character: { ...s.character, hotbar: nextHotbar },
+        character: {
+          ...s.character,
+          hotbar: nextBar,
+          skillHotbar: resolved.skillHotbar,
+        },
+      };
+    });
+  };
+
+  const clearQuickSlot = (idx: number) => {
+    void updateSlot((s) => {
+      const resolved = resolveSkillAndItemHotbars(s.character);
+      const nextBar = [...resolved.itemHotbar];
+      nextBar[idx] = null;
+      return {
+        ...s,
+        character: {
+          ...s.character,
+          hotbar: nextBar,
+          skillHotbar: resolved.skillHotbar,
+        },
+      };
+    });
+  };
+
+  const bindSkillToHotbar = (skillId: string, slotIdx: number) => {
+    void updateSlot((s) => {
+      const resolved = resolveSkillAndItemHotbars(s.character);
+      const nextSkillBar = [...resolved.skillHotbar].map((sid) =>
+        sid === skillId ? null : sid
+      );
+      nextSkillBar[slotIdx] = skillId;
+      return {
+        ...s,
+        character: {
+          ...s.character,
+          hotbar: resolved.itemHotbar,
+          skillHotbar: nextSkillBar,
+        },
       };
     });
   };
@@ -160,6 +304,16 @@ export function LedgerDrawers({ activeTab, slot, onClose }: LedgerDrawersProps) 
     return (
       <div
         key={key}
+        onMouseEnter={(e) => {
+          if (equippedItem) {
+            setHoveredItem(equippedItem);
+            setTooltipPos({ x: e.clientX, y: e.clientY });
+          }
+        }}
+        onMouseMove={(e) => {
+          if (equippedItem) setTooltipPos({ x: e.clientX, y: e.clientY });
+        }}
+        onMouseLeave={() => setHoveredItem(null)}
         style={{ borderColor: borderCol }}
         className="recessed-socket flex items-center gap-2 border-2 p-2 text-xs text-[#F4EFE6]"
       >
@@ -197,22 +351,23 @@ export function LedgerDrawers({ activeTab, slot, onClose }: LedgerDrawersProps) 
     );
   };
 
-  // Comparison Delta Calculation for Hovered Carried Equipment
-  const renderComparisonTooltip = () => {
-    if (!hoveredEquipItem || !hoveredEquipItem.equipSlot) return null;
-    const currentId = inventory.equipped[hoveredEquipItem.equipSlot];
+  // Floating Parchment Pop-Up Tooltip for Hovered Grid / Equipment Slots
+  const renderFloatingTooltip = () => {
+    if (!hoveredItem) return null;
+    const item = hoveredItem;
+    const statBadges = getItemStatBadges(item);
+    const currentId = item.equipSlot
+      ? inventory.equipped[item.equipSlot]
+      : undefined;
     const currentItem = currentId ? itemById.get(currentId) : undefined;
-    if (currentItem?.id === hoveredEquipItem.id) return null;
+    const showCompare =
+      Boolean(item.equipSlot) && currentItem?.id !== item.id;
 
     const dDmg =
-      (hoveredEquipItem.attackDamage ?? 0) - (currentItem?.attackDamage ?? 0);
-    const dDef = (hoveredEquipItem.defense ?? 0) - (currentItem?.defense ?? 0);
+      (item.attackDamage ?? 0) - (currentItem?.attackDamage ?? 0);
+    const dDef = (item.defense ?? 0) - (currentItem?.defense ?? 0);
     const dWt =
-      Math.round((hoveredEquipItem.weight - (currentItem?.weight ?? 0)) * 10) /
-      10;
-    const dSpd =
-      (hoveredEquipItem.bonusSpeedPct ?? 0) -
-      (currentItem?.bonusSpeedPct ?? 0);
+      Math.round((item.weight - (currentItem?.weight ?? 0)) * 10) / 10;
 
     const fmtDelta = (val: number, suffix: string) => {
       if (val === 0) return null;
@@ -229,18 +384,83 @@ export function LedgerDrawers({ activeTab, slot, onClose }: LedgerDrawersProps) 
       );
     };
 
-    return (
-      <div className="border border-[#A67C37] bg-[#EAE2D3] px-3 py-1.5 font-mono text-[11px] text-[#1E1B18]">
-        <span className="font-display font-bold text-[#8B2635]">
-          Compare vs {currentItem ? currentItem.name : 'Empty'}:
-        </span>{' '}
-        <span className="inline-flex flex-wrap gap-2.5">
-          {fmtDelta(dDmg, ' DMG') ?? <span>0 DMG</span>}
-          {fmtDelta(dDef, ' DEF') ?? <span>0 DEF</span>}
-          {fmtDelta(dWt, ' st') ?? <span>0 st</span>}
-          {dSpd !== 0 && fmtDelta(dSpd, '% Spd')}
-        </span>
-      </div>
+    const tagLabel = item.equipSlot
+      ? SLOT_TAG_LABEL[item.equipSlot]
+      : item.category === 'book'
+        ? 'SKILL BOOK'
+        : item.category.toUpperCase();
+
+    return createPortal(
+      <div
+        ref={tooltipRef}
+        style={{
+          position: 'fixed',
+          left: clampedPos.left,
+          top: clampedPos.top,
+          zIndex: 9999,
+          pointerEvents: 'none',
+        }}
+        className="parchment-surface brass-bezel w-[280px] p-3 text-xs shadow-[0_14px_30px_rgba(0,0,0,0.65)]"
+      >
+        <div className="flex items-start justify-between gap-2 border-b border-[#B8AC92] pb-1.5">
+          <div
+            style={{ color: getTierTextColor(item) }}
+            className="font-display text-sm font-bold leading-tight"
+          >
+            {item.name}
+            {item.quantity > 1 && (
+              <span className="ml-1 font-mono text-xs text-[#5C5346]">
+                x{item.quantity}
+              </span>
+            )}
+          </div>
+          <span className="shrink-0 border border-[#A67C37] bg-[#EAE2D3] px-1 py-0.5 font-mono text-[9px] font-bold text-[#8B2635]">
+            [{tagLabel}]
+          </span>
+        </div>
+
+        {statBadges.length > 0 && (
+          <div className="mt-1.5 flex flex-wrap gap-1">
+            {statBadges.map((b) => (
+              <span
+                key={b}
+                className="border border-[#B8AC92] bg-[#EAE2D3] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#3A5A40]"
+              >
+                {b}
+              </span>
+            ))}
+          </div>
+        )}
+
+        {showCompare && (
+          <div className="mt-1.5 border border-[#A67C37]/70 bg-[#EAE2D3]/80 px-2 py-1 font-mono text-[10px]">
+            <span className="text-[#5C5346]">
+              vs {currentItem ? currentItem.name : 'Empty'}:{' '}
+            </span>
+            <span className="inline-flex flex-wrap gap-2">
+              {fmtDelta(dDmg, ' DMG') ?? <span>0 DMG</span>}
+              {fmtDelta(dDef, ' DEF') ?? <span>0 DEF</span>}
+              {fmtDelta(dWt, ' st') ?? <span>0 st</span>}
+            </span>
+          </div>
+        )}
+
+        <p className="mt-1.5 text-[11px] italic leading-snug text-[#5C5346]">
+          {item.description}
+        </p>
+
+        <div className="mt-2 flex items-center justify-between border-t border-[#C8BFA8] pt-1.5 font-mono text-[10px] text-[#5C5346]">
+          <span>{(item.weight * item.quantity).toFixed(1)} st</span>
+          <span className="font-semibold text-[#A67C37]">
+            Value: {item.sellPrice ?? 1}g
+          </span>
+        </div>
+
+        <div className="mt-1 font-mono text-[9px] text-[#8B2635]">
+          [Click / Double-Click]: Equip or Use &middot; [Right-Click]: Drop
+        </div>
+      </div>,
+      document.body
     );
   };
 
@@ -487,24 +707,29 @@ export function LedgerDrawers({ activeTab, slot, onClose }: LedgerDrawersProps) 
                               <div className="flex items-center gap-1">
                                 {isActive && (
                                   <>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        bindSkillToHotbar(skill.id, 0)
+                                    {(['Z', 'X', 'C'] as const).map(
+                                      (keyLabel, sIdx) => {
+                                        const isBound =
+                                          skillHotbar[sIdx] === skill.id;
+                                        return (
+                                          <button
+                                            key={keyLabel}
+                                            type="button"
+                                            onClick={() =>
+                                              bindSkillToHotbar(skill.id, sIdx)
+                                            }
+                                            title={`Assign to Skill Slot [${keyLabel}]`}
+                                            className={`border px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                                              isBound
+                                                ? 'border-[#8B2635] bg-[#8B2635] text-[#F4EFE6]'
+                                                : 'border-[#B8AC92] bg-[#F4EFE6] text-[#1E1B18] hover:border-[#A67C37]'
+                                            }`}
+                                          >
+                                            [{keyLabel}]
+                                          </button>
+                                        );
                                       }
-                                      className="border border-[#B8AC92] bg-[#F4EFE6] px-1.5 py-0.5 font-mono text-[10px] hover:border-[#A67C37]"
-                                    >
-                                      [1]
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        bindSkillToHotbar(skill.id, 1)
-                                      }
-                                      className="border border-[#B8AC92] bg-[#F4EFE6] px-1.5 py-0.5 font-mono text-[10px] hover:border-[#A67C37]"
-                                    >
-                                      [2]
-                                    </button>
+                                    )}
                                   </>
                                 )}
                                 {character.skillPoints > 0 &&
@@ -547,7 +772,10 @@ export function LedgerDrawers({ activeTab, slot, onClose }: LedgerDrawersProps) 
           {activeTab === 'inventory' && (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#B8AC92] pb-2 text-xs">
-                <span className="text-[#5C5346]">
+                <span
+                  title={`${Math.round(inventory.gold).toLocaleString()}g`}
+                  className="text-[#5C5346]"
+                >
                   Purse:{' '}
                   <strong className="font-mono text-[#1E1B18]">
                     {formatGold(inventory.gold)}
@@ -603,133 +831,253 @@ export function LedgerDrawers({ activeTab, slot, onClose }: LedgerDrawersProps) 
                 </div>
               </div>
 
-              {renderComparisonTooltip()}
-
-              {/* Carried Items Pack */}
+              {/* Compact 9-Column Square Slot Grid */}
               <div className="border-t border-[#B8AC92] pt-3">
-                <h4 className="mb-2 font-display text-xs font-bold uppercase tracking-widest text-[#5C5346]">
-                  Carried Pack ({inventory.items.length} entries)
-                </h4>
-                <div className="parchment-scroll max-h-[250px] space-y-2 overflow-y-auto pr-1">
-                  {inventory.items.map((item) => {
-                    const isEquipped = equippedItemIds.has(item.id);
-                    const statBadges = getItemStatBadges(item);
-                    const rarityBorder = item.equipSlot
-                      ? getTierBorderColor(item)
-                      : '#B8AC92';
+                <div className="mb-2 flex items-center justify-between">
+                  <h4 className="font-display text-xs font-bold uppercase tracking-widest text-[#5C5346]">
+                    Carried Pack ({inventory.items.length} slots)
+                  </h4>
+                  <span className="font-mono text-[10px] text-[#5C5346]">
+                    Click: Equip/Use &middot; Right-Click: Drop
+                  </span>
+                </div>
 
-                    return (
-                      <div
-                        key={item.id}
-                        onMouseEnter={() =>
-                          item.equipSlot ? setHoveredEquipItem(item) : undefined
+                {(() => {
+                  const totalGridSlots = Math.max(
+                    27,
+                    Math.ceil(inventory.items.length / 9) * 9
+                  );
+                  return (
+                    <div
+                      onDragOver={(e) => {
+                        if (dragPayload?.source === 'quick') e.preventDefault();
+                      }}
+                      onDrop={() => {
+                        if (dragPayload?.source === 'quick') {
+                          clearQuickSlot(dragPayload.idx);
+                          setDragPayload(null);
                         }
-                        onMouseLeave={() => setHoveredEquipItem(null)}
-                        style={{ borderLeftColor: rarityBorder }}
-                        className="flex flex-wrap items-center justify-between gap-2.5 border border-l-4 border-[#B8AC92] bg-[#EAE2D3]/55 px-3 py-2 text-xs transition-colors hover:bg-[#EAE2D3]"
-                      >
-                        <div className="flex h-8 w-8 shrink-0 items-center justify-center border border-[#7A5C29] bg-[#211812]">
-                          <ItemIconCanvas item={item} size={24} />
-                        </div>
+                      }}
+                      className="parchment-scroll max-h-[210px] overflow-y-auto pr-1"
+                    >
+                      <div className="grid grid-cols-9 gap-1.5">
+                        {Array.from({ length: totalGridSlots }).map((_, idx) => {
+                          const item = inventory.items[idx];
+                          if (!item) {
+                            return (
+                              <div
+                                key={`empty-${idx}`}
+                                className="recessed-socket aspect-square border border-[#4F3D2D]/60 bg-[#1B140E]/85"
+                              />
+                            );
+                          }
+                          const isEquipped = equippedItemIds.has(item.id);
+                          const borderCol = getTierBorderColor(item);
+                          const eligible = isQuickSlotEligible(item);
+                          const durPct =
+                            item.durability !== undefined && item.maxDurability
+                              ? Math.max(
+                                  0,
+                                  Math.min(
+                                    100,
+                                    (item.durability / item.maxDurability) * 100
+                                  )
+                                )
+                              : null;
 
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-1.5 font-semibold text-[#1E1B18]">
-                            {item.equipSlot && (
-                              <span className="border border-[#A67C37] bg-[#F4EFE6] px-1 py-0.5 font-mono text-[9px] font-bold text-[#8B2635]">
-                                [{SLOT_TAG_LABEL[item.equipSlot]}]
-                              </span>
-                            )}
-                            <span>{item.name}</span>
-                            {item.quantity > 1 && (
-                              <span className="font-mono text-[#5C5346]">
-                                x{item.quantity}
-                              </span>
-                            )}
-                            {isEquipped && (
-                              <span className="border border-[#3A5A40] bg-[#3A5A40]/10 px-1 py-0.5 font-mono text-[9px] font-bold text-[#3A5A40]">
-                                EQUIPPED
-                              </span>
-                            )}
-                          </div>
-                          {statBadges.length > 0 && (
-                            <div className="mt-1 flex flex-wrap gap-1">
-                              {statBadges.map((b) => (
-                                <span
-                                  key={b}
-                                  className="border border-[#B8AC92] bg-[#F4EFE6] px-1.5 py-0.5 font-mono text-[10px] text-[#3A5A40]"
-                                >
-                                  {b}
-                                </span>
-                              ))}
-                            </div>
-                          )}
-                          <div className="mt-0.5 text-[11px] italic text-[#5C5346]">
-                            {item.description} &middot;{' '}
-                            <span className="font-mono not-italic">
-                              {(item.weight * item.quantity).toFixed(1)} st
-                            </span>
-                          </div>
-                        </div>
+                          const handlePrimary = () => {
+                            if (selectedQuickSlotIdx !== null && eligible) {
+                              assignItemToQuickSlot(
+                                item.templateId,
+                                selectedQuickSlotIdx
+                              );
+                              setSelectedQuickSlotIdx(null);
+                              return;
+                            }
+                            if (item.equipSlot) {
+                              if (isEquipped) {
+                                void unequipItemSlot(item.equipSlot);
+                              } else {
+                                void equipItem(item.id);
+                              }
+                            } else if (item.category === 'consumable') {
+                              void useItem(item.id);
+                            } else if (item.category === 'book') {
+                              sfxEngine.playPageTurn();
+                              void useItem(item.id);
+                            }
+                          };
 
-                        <div className="flex items-center gap-1.5">
-                          {item.equipSlot &&
-                            (isEquipped ? (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  unequipItemSlot(item.equipSlot!)
-                                }
-                                className="border border-[#B8AC92] bg-[#F4EFE6] px-2 py-1 text-[11px] hover:border-[#8B2635] active:translate-y-[1px]"
-                              >
-                                Unequip
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => equipItem(item.id)}
-                                className="brass-bezel bg-[#3A5A40] px-2.5 py-1 text-[11px] font-semibold text-[#F4EFE6] hover:bg-[#2F4A34] active:translate-y-[1px]"
-                              >
-                                Equip
-                              </button>
-                            ))}
-
-                          {item.category === 'consumable' && (
+                          return (
                             <button
+                              key={item.id}
                               type="button"
-                              onClick={() => useItem(item.id)}
-                              className="border border-[#A67C37] bg-[#F4EFE6] px-2 py-1 text-[11px] font-semibold text-[#1E1B18] hover:bg-[#DFD4BE] active:translate-y-[1px]"
-                            >
-                              Use
-                            </button>
-                          )}
-
-                          {item.category === 'book' && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                sfxEngine.playPageTurn();
-                                void useItem(item.id);
+                              draggable={eligible}
+                              onDragStart={(e) => {
+                                if (!eligible) return;
+                                e.dataTransfer.effectAllowed = 'move';
+                                e.dataTransfer.setData(
+                                  'text/plain',
+                                  item.templateId
+                                );
+                                setDragPayload({
+                                  source: 'pack',
+                                  templateId: item.templateId,
+                                });
                               }}
-                              className="wax-seal inline-flex items-center gap-1 border border-[#54121B] px-2 py-1 text-[11px] font-semibold text-[#F4EFE6] active:translate-y-[1px]"
+                              onDragEnd={() => setDragPayload(null)}
+                              onClick={handlePrimary}
+                              onDoubleClick={handlePrimary}
+                              onContextMenu={(e) => {
+                                e.preventDefault();
+                                void dropItem(item.id);
+                              }}
+                              onMouseEnter={(e) => {
+                                setHoveredItem(item);
+                                setTooltipPos({ x: e.clientX, y: e.clientY });
+                              }}
+                              onMouseMove={(e) =>
+                                setTooltipPos({ x: e.clientX, y: e.clientY })
+                              }
+                              onMouseLeave={() => setHoveredItem(null)}
+                              style={{ borderColor: borderCol }}
+                              className="recessed-socket relative flex aspect-square items-center justify-center border-2 bg-[#211812] transition-transform hover:scale-105 active:translate-y-[1px]"
                             >
-                              <BookOpen className="h-3 w-3" />
-                              <span>Study</span>
+                              <ItemIconCanvas item={item} size={32} />
+                              {isEquipped && (
+                                <span className="absolute top-0.5 left-0.5 bg-[#3A5A40] px-1 font-mono text-[8px] font-bold leading-tight text-[#F4EFE6]">
+                                  E
+                                </span>
+                              )}
+                              {item.quantity > 1 && (
+                                <span className="absolute right-0.5 bottom-0.5 bg-[#140F0C]/85 px-1 font-mono text-[9px] font-bold leading-none text-[#F4EFE6] tabular-nums">
+                                  x{item.quantity}
+                                </span>
+                              )}
+                              {durPct !== null && (
+                                <div className="absolute right-0.5 bottom-0 left-0.5 h-1 bg-[#140F0C]">
+                                  <div
+                                    className="h-full"
+                                    style={{
+                                      width: `${durPct}%`,
+                                      backgroundColor:
+                                        durPct > 50
+                                          ? '#4A7352'
+                                          : durPct > 20
+                                            ? '#D49B4B'
+                                            : '#B53344',
+                                    }}
+                                  />
+                                </div>
+                              )}
                             </button>
-                          )}
-
-                          <button
-                            type="button"
-                            onClick={() => dropItem(item.id)}
-                            className="border border-[#B8AC92] bg-[#F4EFE6] px-2 py-1 text-[11px] text-[#8B2635] hover:border-[#8B2635] active:translate-y-[1px]"
-                          >
-                            Drop
-                          </button>
-                        </div>
+                          );
+                        })}
                       </div>
-                    );
-                  })}
+                    </div>
+                  );
+                })()}
+
+                {/* Quick-Access Square Icon Slots 1-4 */}
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-[#C8BFA8] pt-2">
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#5C5346]">
+                      Quick Slots:
+                    </span>
+                    <div className="flex gap-1.5">
+                      {[0, 1, 2, 3].map((idx) => {
+                        const entry = itemHotbar[idx] ?? null;
+                        const isItem = Boolean(entry?.startsWith('item:'));
+                        const rawId = isItem && entry ? entry.slice(5) : '';
+                        const quickItem = isItem
+                          ? inventory.items.find(
+                              (i) => i.templateId === rawId
+                            ) ??
+                            (ITEM_TEMPLATES[rawId]
+                              ? {
+                                  ...ITEM_TEMPLATES[rawId],
+                                  id: `qs-${rawId}`,
+                                  quantity: 0,
+                                }
+                              : undefined)
+                          : undefined;
+                        const isSelected = selectedQuickSlotIdx === idx;
+
+                        return (
+                          <button
+                            key={idx}
+                            type="button"
+                            draggable={Boolean(entry)}
+                            onDragStart={(e) => {
+                              if (!entry) return;
+                              e.dataTransfer.effectAllowed = 'move';
+                              e.dataTransfer.setData('text/plain', String(idx));
+                              setDragPayload({ source: 'quick', idx });
+                            }}
+                            onDragEnd={() => setDragPayload(null)}
+                            onDragOver={(e) => e.preventDefault()}
+                            onDrop={(e) => {
+                              e.preventDefault();
+                              if (dragPayload?.source === 'pack') {
+                                assignItemToQuickSlot(
+                                  dragPayload.templateId,
+                                  idx
+                                );
+                              } else if (dragPayload?.source === 'quick') {
+                                swapQuickSlots(dragPayload.idx, idx);
+                              }
+                              setDragPayload(null);
+                            }}
+                            onClick={() =>
+                              setSelectedQuickSlotIdx((prev) =>
+                                prev === idx ? null : idx
+                              )
+                            }
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              if (entry) clearQuickSlot(idx);
+                              if (isSelected) setSelectedQuickSlotIdx(null);
+                            }}
+                            onMouseEnter={(e) => {
+                              if (quickItem) {
+                                setHoveredItem(quickItem);
+                                setTooltipPos({ x: e.clientX, y: e.clientY });
+                              }
+                            }}
+                            onMouseMove={(e) => {
+                              if (quickItem)
+                                setTooltipPos({ x: e.clientX, y: e.clientY });
+                            }}
+                            onMouseLeave={() => setHoveredItem(null)}
+                            className={`recessed-socket relative flex h-11 w-11 items-center justify-center border-2 bg-[#211812] transition-transform hover:scale-105 ${
+                              isSelected
+                                ? 'border-[#E5C16C] ring-2 ring-[#C99E4C]'
+                                : 'border-[#7A5C29]'
+                            }`}
+                          >
+                            <span className="absolute top-0.5 left-0.5 font-mono text-[8px] font-bold leading-none text-[#C99E4C]">
+                              {idx + 1}
+                            </span>
+                            {quickItem && (
+                              <ItemIconCanvas item={quickItem} size={28} />
+                            )}
+                            {quickItem && quickItem.quantity > 0 && (
+                              <span className="absolute right-0.5 bottom-0.5 bg-[#140F0C]/85 px-1 font-mono text-[8px] font-bold leading-none text-[#F4EFE6] tabular-nums">
+                                {quickItem.quantity}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <span className="font-mono text-[9px] text-[#5C5346]">
+                    Hover Pack Item + [1-4] or Drag to Quick Slot &middot;
+                    Right-Click Quick Slot to Clear
+                  </span>
                 </div>
               </div>
+              {renderFloatingTooltip()}
             </div>
           )}
 

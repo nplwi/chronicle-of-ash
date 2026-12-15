@@ -3,7 +3,10 @@ import { drawPlayer } from '../../components/world/pixelArtRenderer';
 import type { BodyArmorTier } from '../../core/engine/derivedStats';
 import { drawNamedNpcPortrait } from '../../core/render/characterSprites';
 import type { NpcVisualProfile } from '../../core/render/npcVisualProfiles';
-import { drawItemPixelIcon } from '../../core/render/itemIcons';
+import {
+  drawItemPixelIcon,
+  drawSkillEmblemIcon,
+} from '../../core/render/itemIcons';
 import type {
   EnchantmentKind,
   InventoryItem,
@@ -129,6 +132,32 @@ export function NpcPortraitCanvas({
       width={size}
       height={size}
       className="block shrink-0 border border-[#7A5C29] bg-[#241C18] [image-rendering:pixelated]"
+    />
+  );
+}
+
+export function SkillIconCanvas({
+  skillId,
+  size = 28,
+}: {
+  skillId: string;
+  size?: number;
+}) {
+  const ref = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const canvas = ref.current;
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return;
+    drawSkillEmblemIcon(ctx, skillId, size);
+  }, [skillId, size]);
+
+  return (
+    <canvas
+      ref={ref}
+      width={size}
+      height={size}
+      className="block shrink-0 [image-rendering:pixelated]"
     />
   );
 }

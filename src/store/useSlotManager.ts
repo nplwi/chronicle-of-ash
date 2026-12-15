@@ -10,6 +10,7 @@ import {
   applyWorldOutcome,
   dropInventoryItem,
   equipInventoryItem,
+  resolveSkillAndItemHotbars,
   sellInventoryItem,
   setActiveTitle,
   unequipSlot,
@@ -234,14 +235,26 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => (
 
       await getState().discoverRace(stored.character.race, slotId);
 
+      const { itemHotbar, skillHotbar } = resolveSkillAndItemHotbars(
+        stored.character
+      );
+      const normalized: SaveSlotData = {
+        ...stored,
+        character: {
+          ...stored.character,
+          hotbar: itemHotbar,
+          skillHotbar,
+        },
+      };
+
       setState((state) => ({
         isLoading: false,
         slots: {
           ...state.slots,
-          [slotId]: stored,
+          [slotId]: normalized,
         },
         activeSlotId: slotId,
-        activeSlot: stored,
+        activeSlot: normalized,
       }));
     } catch (err) {
       setState({

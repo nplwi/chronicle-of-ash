@@ -65,6 +65,7 @@ export interface CharacterState {
   trainingQuests?: Record<string, TrainingQuestProgress>;
   monsterKills?: number;
   hotbar?: (string | null)[];
+  skillHotbar?: (string | null)[];
   activeBuffs?: ActiveBuff[];
 }
 

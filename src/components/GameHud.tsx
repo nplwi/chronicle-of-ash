@@ -1,17 +1,20 @@
 import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
-  Backpack,
   Cloud,
   CloudFog,
   CloudRain,
   Coins,
   Flame,
   Heart,
+  HelpCircle,
   LogOut,
   Map as MapIcon,
   MapPin,
+  Minus,
   Moon,
   Music,
+  Plus,
   ScrollText,
   Sparkles,
   Sun,
@@ -19,6 +22,7 @@ import {
   Utensils,
   Volume2,
   VolumeX,
+  X,
   Zap,
 } from 'lucide-react';
 import { bgmEngine } from '../core/audio/bgmEngine';
@@ -31,16 +35,24 @@ import { computeDerivedStats } from '../core/engine/derivedStats';
 import { DUNGEON_DEFS } from '../core/engine/dungeonEngine';
 import {
   clamp,
+  formatCompactNumber,
   formatGold,
   isStarvationImmune,
+  resolveSkillAndItemHotbars,
 } from '../core/engine/worldActions';
 import type { SaveSlotData, WeatherType } from '../core/types/saveSlot';
 import type { WorldEntity } from '../core/world/ashfordMap';
 import type { MonsterArchetype } from '../core/world/monsters';
 import { useSlotManager } from '../store/useSlotManager';
 import { LedgerDrawers, type DrawerTab } from './hud/LedgerDrawers';
+import { ModalErrorBoundary } from './hud/ModalErrorBoundary';
 import { resolveNpcProfile } from '../core/render/npcVisualProfiles';
-import { NpcPortraitCanvas, PlayerPortraitCanvas } from './hud/PixelPreviews';
+import {
+  ItemIconCanvas,
+  NpcPortraitCanvas,
+  PlayerPortraitCanvas,
+  SkillIconCanvas,
+} from './hud/PixelPreviews';
 import { RegionMapModal } from './hud/RegionMapModal';
 import { GameWorldCanvas } from './world/GameWorldCanvas';
 import { InteractionModal } from './world/InteractionModal';
@@ -86,14 +98,14 @@ function BrassVialBar({
 }) {
   const pct = Math.max(0, Math.min(100, (value / Math.max(1, max)) * 100));
   return (
-    <div>
+    <div title={`${Math.round(value).toLocaleString()} / ${Math.round(max).toLocaleString()}${suffix}`}>
       <div className="mb-0.5 flex items-center justify-between text-[10px]">
         <span className="flex items-center gap-1 font-display font-semibold uppercase tracking-wider text-[#5C5346]">
           {icon}
           {label}
         </span>
-        <span className="font-mono font-semibold text-[#1E1B18]">
-          {value}/{max}
+        <span className="font-mono font-semibold text-[#1E1B18] tabular-nums">
+          {formatCompactNumber(value)}/{formatCompactNumber(max)}
           {suffix}
         </span>
       </div>
@@ -133,6 +145,26 @@ export function GameHud({ slot }: GameHudProps) {
   const [isSneaking, setIsSneaking] = useState(false);
   const [sfxMuted, setSfxMuted] = useState(() => sfxEngine.isMuted());
   const [bgmMuted, setBgmMuted] = useState(() => bgmEngine.isMuted());
+  const [profileMinimized, setProfileMinimized] = useState(false);
+  const [showControls, setShowControls] = useState(false);
+  const [eventDismissedId, setEventDismissedId] = useState<string | null>(null);
+  const [eventCollapsed, setEventCollapsed] = useState(false);
+  const [skillCooldowns, setSkillCooldowns] = useState<Record<string, number>>({});
+  const [hoveredQuickSlot, setHoveredQuickSlot] = useState<{
+    title: string;
+    tag: string;
+    desc: string;
+    x: number;
+    y: number;
+  } | null>(null);
+
+  const activeEventId = slot.worldState.activeEvent?.id ?? null;
+  useEffect(() => {
+    setEventCollapsed(false);
+    if (!activeEventId) return;
+    const timer = window.setTimeout(() => setEventCollapsed(true), 6000);
+    return () => window.clearTimeout(timer);
+  }, [activeEventId]);
 
   const { worldState, character, inventory } = slot;
   const location = LOCATIONS[worldState.currentLocationId];
@@ -149,12 +181,8 @@ export function GameHud({ slot }: GameHudProps) {
     ? inventory.items.find((i) => i.id === inventory.equipped.mainHand)
     : undefined;
   const equippedTool = mainHandItem?.toolKind ?? null;
-  const hotbar = character.hotbar ?? [
-    null,
-    null,
-    'item:stale_bread',
-    'item:linen_bandage',
-  ];
+  const { itemHotbar: hotbar, skillHotbar } =
+    resolveSkillAndItemHotbars(character);
 
   // Astrolabe rotation angle: 0deg at noon (12:00), 180deg at midnight (00:00)
   const dialAngle = ((worldState.hour - 12) / 24) * 360;
@@ -199,7 +227,7 @@ export function GameHud({ slot }: GameHudProps) {
 
       if (activeEntity) return;
 
-      if (key === 'c') {
+      if (key === 'v') {
         e.preventDefault();
         setMapOpen(false);
         setDrawerTab((prev) => (prev === 'character' ? null : 'character'));
@@ -365,24 +393,6 @@ export function GameHud({ slot }: GameHudProps) {
     if (item) void useItem(item.id);
   };
 
-  const renderHotbarLabel = (entry: string | null) => {
-    if (!entry) return 'Empty';
-    if (entry.startsWith('skill:')) {
-      const sid = entry.slice(6);
-      const known = character.skills[sid];
-      const def = SKILL_BY_ID[sid];
-      if (!known || !def) return `${def?.name ?? sid} (Locked)`;
-      return def.name;
-    }
-    if (entry.startsWith('item:')) {
-      const tid = entry.slice(5);
-      const found = inventory.items.find((i) => i.templateId === tid);
-      const tpl = ITEM_TEMPLATES[tid];
-      return found ? `${found.name} (${found.quantity})` : `${tpl?.name ?? tid} (0)`;
-    }
-    return entry;
-  };
-
   return (
     <div className="relative h-screen w-screen overflow-hidden select-none bg-[#1E1915] text-[#1E1B18]">
       {/* 100% FULLSCREEN 2D WORLD CANVAS */}
@@ -396,6 +406,7 @@ export function GameHud({ slot }: GameHudProps) {
         mp={character.vitals.mp}
         stamina={character.vitals.stamina}
         hotbar={hotbar}
+        skillHotbar={skillHotbar}
         companions={slot.companions ?? []}
         bounties={slot.bounties ?? []}
         isBloodMoonNight={
@@ -408,6 +419,7 @@ export function GameHud({ slot }: GameHudProps) {
         dungeonState={worldState.dungeonState}
         isModalOpen={Boolean(activeEntity) || Boolean(drawerTab) || mapOpen}
         onCombatStateChange={setInCombat}
+        onSkillCooldownsChange={setSkillCooldowns}
         onSneakChange={setIsSneaking}
         onSentToJail={() => {
           void updateSlot((s) => ({
@@ -450,165 +462,244 @@ export function GameHud({ slot }: GameHudProps) {
         onUseHotbarItem={handleUseHotbarItem}
       />
 
-      {/* TOP-LEFT CHARACTER MEDALLION & BRASS-RIMMED VITALS */}
+      {/* TOP-LEFT COLLAPSIBLE CHARACTER MEDALLION & VITALS */}
       <aside
         aria-label="Character Vitals"
-        className="parchment-surface brass-bezel pointer-events-auto fixed top-3 left-3 z-20 w-72 p-3"
+        className={`parchment-surface brass-bezel pointer-events-auto fixed top-3 left-3 z-20 transition-all ${
+          profileMinimized ? 'w-44 p-2' : 'w-72 p-3'
+        }`}
       >
-        <div className="flex items-center gap-3 border-b border-[#B8AC92] pb-2.5">
-          {/* Octagonal / Shield Portrait Frame */}
-          <div className="brass-bezel recessed-socket relative flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden">
-            <PlayerPortraitCanvas
-              race={character.race}
-              equippedTool={equippedTool}
-              bodyArmorTier={derivedStats.bodyArmorTier}
-              hasShield={derivedStats.hasShield}
-              weaponEnchantment={derivedStats.weaponEnchantment}
-              size={56}
-              scale={1.55}
-            />
-          </div>
+        <button
+          type="button"
+          onClick={() => setProfileMinimized((p) => !p)}
+          title={profileMinimized ? 'Expand Profile' : 'Minimize Profile'}
+          className="keycap-iron absolute top-1.5 right-1.5 z-10 flex h-5 w-5 items-center justify-center text-[#F4EFE6]"
+          aria-label={profileMinimized ? 'Expand Profile' : 'Minimize Profile'}
+        >
+          {profileMinimized ? (
+            <Plus className="h-3 w-3 text-[#C99E4C]" />
+          ) : (
+            <Minus className="h-3 w-3 text-[#C99E4C]" />
+          )}
+        </button>
 
-          <div className="min-w-0 flex-1">
-            <div className="flex items-start justify-between gap-1">
-              <h1 className="truncate font-fell text-lg leading-tight font-bold text-[#1E1B18]">
-                {character.name}
-              </h1>
-              <button
-                type="button"
-                onClick={() => setDrawerTab('character')}
-                title={
-                  hasUnspentPoints
-                    ? 'Unspent Stat/Skill Points!'
-                    : 'Open Character Folio [C]'
-                }
-                className={`wax-seal shrink-0 rounded-full border border-[#54121B] px-2 py-0.5 font-mono text-[10px] font-bold text-[#F4EFE6] transition-transform active:translate-y-[1px] ${
-                  hasUnspentPoints ? 'animate-pulse ring-2 ring-[#C99E4C]' : ''
-                }`}
-              >
-                Lv.{character.level}
-              </button>
+        {profileMinimized ? (
+          <div className="flex items-center gap-2 pr-5">
+            <div className="brass-bezel recessed-socket relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden">
+              <PlayerPortraitCanvas
+                race={character.race}
+                equippedTool={equippedTool}
+                bodyArmorTier={derivedStats.bodyArmorTier}
+                hasShield={derivedStats.hasShield}
+                weaponEnchantment={derivedStats.weaponEnchantment}
+                size={36}
+                scale={1.0}
+              />
             </div>
-            <p className="truncate text-xs italic text-[#5C5346]">
-              {raceName}
-              {character.activeTitle ? ` · ${character.activeTitle}` : ''}
-            </p>
-          </div>
-        </div>
-
-        <div className="mt-2.5 space-y-1.5">
-          <BrassVialBar
-            label="HP"
-            value={character.vitals.hp}
-            max={character.vitals.maxHp}
-            fillStyle="bg-gradient-to-r from-[#6E1A26] to-[#9E2B3B]"
-            icon={<Heart className="h-2.5 w-2.5 text-[#8B2635]" />}
-          />
-          <BrassVialBar
-            label="MP"
-            value={character.vitals.mp}
-            max={character.vitals.maxMp}
-            fillStyle="bg-gradient-to-r from-[#233D5E] to-[#3B6291]"
-            icon={<Sparkles className="h-2.5 w-2.5 text-[#2C4D75]" />}
-          />
-          <BrassVialBar
-            label="Stamina"
-            value={character.vitals.stamina}
-            max={character.vitals.maxStamina}
-            fillStyle="bg-gradient-to-r from-[#2B4631] to-[#4A7352]"
-            icon={<Zap className="h-2.5 w-2.5 text-[#3A5A40]" />}
-          />
-          <BrassVialBar
-            label={character.race === 'vampire' ? 'Blood Thirst' : 'Satiety'}
-            value={character.vitals.hunger}
-            max={100}
-            fillStyle={
-              starving
-                ? 'bg-[#8B2635]'
-                : 'bg-gradient-to-r from-[#8F5D1B] to-[#C9913B]'
-            }
-            icon={<Utensils className="h-2.5 w-2.5 text-[#A67C37]" />}
-            suffix="%"
-          />
-        </div>
-
-        {/* Status Badges & Active Meal Buffs */}
-        {(starving ||
-          derivedStats.isOverburdened ||
-          derivedStats.isVampireDaylight ||
-          derivedStats.isVampireNight ||
-          isSneaking ||
-          (character.activeBuffs?.length ?? 0) > 0) && (
-          <div className="mt-2 flex flex-wrap gap-1">
-            {isSneaking && (
-              <span className="border border-[#3A5A40] bg-[#3A5A40] px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-[#F4EFE6]">
-                Sneaking
-              </span>
-            )}
-            {starving && (
-              <span className="border border-[#8B2635] bg-[#8B2635] px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-[#F4EFE6]">
-                Starving
-              </span>
-            )}
-            {derivedStats.isOverburdened && (
-              <span className="border border-[#8B2635] bg-[#8B2635]/15 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-[#8B2635]">
-                Overburdened
-              </span>
-            )}
-            {derivedStats.isVampireDaylight && (
-              <span className="border border-[#8B2635] bg-[#8B2635]/15 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-[#8B2635]">
-                Daylight Burn
-              </span>
-            )}
-            {derivedStats.isVampireNight && (
-              <span className="border border-[#3A5A40] bg-[#3A5A40]/15 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-[#3A5A40]">
-                Night Surge
-              </span>
-            )}
-            {(character.activeBuffs ?? []).map((buff) => (
-              <span
-                key={buff.id}
-                title={buff.description}
-                className="border border-[#A67C37] bg-[#A67C37]/15 px-1.5 py-0.5 font-mono text-[9px] font-bold text-[#7A5C29]"
-              >
-                {buff.name} ({buff.remainingHours}h)
-              </span>
-            ))}
-          </div>
-        )}
-
-        {/* Party / Companion Indicators */}
-        {(slot.companions?.length ?? 0) > 0 && (
-          <div className="mt-2 space-y-1 border-t border-[#B8AC92]/70 pt-1.5">
-            {(slot.companions ?? []).map((comp) => {
-              const compProf = resolveNpcProfile(comp.name);
-              const hpPct = Math.max(0, Math.min(100, (comp.hp / comp.maxHp) * 100));
-              return (
-                <div
-                  key={comp.id}
-                  className="flex items-center gap-2 bg-[#EAE2D3]/60 px-1.5 py-1"
-                >
-                  {compProf && <NpcPortraitCanvas profile={compProf} size={28} />}
-                  <div className="min-w-0 flex-1">
-                    <div className="flex justify-between text-[10px] font-semibold text-[#1E1B18]">
-                      <span className="truncate">{comp.name}</span>
-                      <span className="font-mono text-[9px] text-[#5C5346]">
-                        {comp.hp}/{comp.maxHp}
-                      </span>
-                    </div>
-                    <div className="mt-0.5 h-1.5 w-full border border-[#7A5C29]/60 bg-[#241C18]">
-                      <div
-                        className="h-full bg-[#4A7352]"
-                        style={{ width: `${hpPct}%` }}
-                      />
-                    </div>
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="truncate font-fell text-xs font-bold text-[#1E1B18]">
+                  {character.name}
+                </span>
+                <span className="font-mono text-[9px] font-bold text-[#8B2635]">
+                  Lv.{character.level}
+                </span>
+              </div>
+              <div className="space-y-0.5">
+                {[
+                  {
+                    pct: (character.vitals.hp / Math.max(1, character.vitals.maxHp)) * 100,
+                    cls: 'bg-[#9E2B3B]',
+                  },
+                  {
+                    pct: (character.vitals.mp / Math.max(1, character.vitals.maxMp)) * 100,
+                    cls: 'bg-[#3B6291]',
+                  },
+                  {
+                    pct:
+                      (character.vitals.stamina /
+                        Math.max(1, character.vitals.maxStamina)) *
+                      100,
+                    cls: 'bg-[#4A7352]',
+                  },
+                  { pct: character.vitals.hunger, cls: 'bg-[#C9913B]' },
+                ].map((bar, i) => (
+                  <div
+                    key={i}
+                    className="h-1 w-full overflow-hidden bg-[#241C18]/80"
+                  >
+                    <div
+                      className={`h-full ${bar.cls}`}
+                      style={{
+                        width: `${Math.max(0, Math.min(100, bar.pct))}%`,
+                      }}
+                    />
                   </div>
-                </div>
-              );
-            })}
+                ))}
+              </div>
+            </div>
           </div>
+        ) : (
+          <>
+            <div className="flex items-center gap-3 border-b border-[#B8AC92] pr-5 pb-2.5">
+              {/* Octagonal / Shield Portrait Frame */}
+              <div className="brass-bezel recessed-socket relative flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden">
+                <PlayerPortraitCanvas
+                  race={character.race}
+                  equippedTool={equippedTool}
+                  bodyArmorTier={derivedStats.bodyArmorTier}
+                  hasShield={derivedStats.hasShield}
+                  weaponEnchantment={derivedStats.weaponEnchantment}
+                  size={56}
+                  scale={1.55}
+                />
+              </div>
+
+              <div className="min-w-0 flex-1">
+                <div className="flex items-start justify-between gap-1">
+                  <h1 className="truncate font-fell text-lg leading-tight font-bold text-[#1E1B18]">
+                    {character.name}
+                  </h1>
+                  <button
+                    type="button"
+                    onClick={() => setDrawerTab('character')}
+                    title={
+                      hasUnspentPoints
+                        ? 'Unspent Stat/Skill Points!'
+                        : 'Open Character Folio [V]'
+                    }
+                    className={`wax-seal shrink-0 rounded-full border border-[#54121B] px-2 py-0.5 font-mono text-[10px] font-bold text-[#F4EFE6] transition-transform active:translate-y-[1px] ${
+                      hasUnspentPoints ? 'animate-pulse ring-2 ring-[#C99E4C]' : ''
+                    }`}
+                  >
+                    Lv.{character.level}
+                  </button>
+                </div>
+                <p className="truncate text-xs italic text-[#5C5346]">
+                  {raceName}
+                  {character.activeTitle ? ` · ${character.activeTitle}` : ''}
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-2.5 space-y-1.5">
+              <BrassVialBar
+                label="HP"
+                value={character.vitals.hp}
+                max={character.vitals.maxHp}
+                fillStyle="bg-gradient-to-r from-[#6E1A26] to-[#9E2B3B]"
+                icon={<Heart className="h-2.5 w-2.5 text-[#8B2635]" />}
+              />
+              <BrassVialBar
+                label="MP"
+                value={character.vitals.mp}
+                max={character.vitals.maxMp}
+                fillStyle="bg-gradient-to-r from-[#233D5E] to-[#3B6291]"
+                icon={<Sparkles className="h-2.5 w-2.5 text-[#2C4D75]" />}
+              />
+              <BrassVialBar
+                label="Stamina"
+                value={character.vitals.stamina}
+                max={character.vitals.maxStamina}
+                fillStyle="bg-gradient-to-r from-[#2B4631] to-[#4A7352]"
+                icon={<Zap className="h-2.5 w-2.5 text-[#3A5A40]" />}
+              />
+              <BrassVialBar
+                label={character.race === 'vampire' ? 'Blood Thirst' : 'Satiety'}
+                value={character.vitals.hunger}
+                max={100}
+                fillStyle={
+                  starving
+                    ? 'bg-[#8B2635]'
+                    : 'bg-gradient-to-r from-[#8F5D1B] to-[#C9913B]'
+                }
+                icon={<Utensils className="h-2.5 w-2.5 text-[#A67C37]" />}
+                suffix="%"
+              />
+            </div>
+
+            {/* Status Badges & Active Meal Buffs */}
+            {(starving ||
+              derivedStats.isOverburdened ||
+              derivedStats.isVampireDaylight ||
+              derivedStats.isVampireNight ||
+              isSneaking ||
+              (character.activeBuffs?.length ?? 0) > 0) && (
+              <div className="mt-2 flex flex-wrap gap-1">
+                {isSneaking && (
+                  <span className="border border-[#3A5A40] bg-[#3A5A40] px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-[#F4EFE6]">
+                    Sneaking
+                  </span>
+                )}
+                {starving && (
+                  <span className="border border-[#8B2635] bg-[#8B2635] px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-[#F4EFE6]">
+                    Starving
+                  </span>
+                )}
+                {derivedStats.isOverburdened && (
+                  <span className="border border-[#8B2635] bg-[#8B2635]/15 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-[#8B2635]">
+                    Overburdened
+                  </span>
+                )}
+                {derivedStats.isVampireDaylight && (
+                  <span className="border border-[#8B2635] bg-[#8B2635]/15 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-[#8B2635]">
+                    Daylight Burn
+                  </span>
+                )}
+                {derivedStats.isVampireNight && (
+                  <span className="border border-[#3A5A40] bg-[#3A5A40]/15 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-[#3A5A40]">
+                    Night Surge
+                  </span>
+                )}
+                {(character.activeBuffs ?? []).map((buff) => (
+                  <span
+                    key={buff.id}
+                    title={buff.description}
+                    className="border border-[#A67C37] bg-[#A67C37]/15 px-1.5 py-0.5 font-mono text-[9px] font-bold text-[#7A5C29]"
+                  >
+                    {buff.name} ({buff.remainingHours}h)
+                  </span>
+                ))}
+              </div>
+            )}
+          </>
         )}
       </aside>
+
+      {/* MIDDLE-LEFT TRANSLUCENT COMPANION / BOT PARTY PANEL */}
+      {(slot.companions?.length ?? 0) > 0 && (
+        <aside
+          aria-label="Hired Companions"
+          className="pointer-events-auto fixed top-1/2 left-3 z-20 w-44 -translate-y-1/2 space-y-1.5 border border-[#7A5C29]/60 bg-[#1E1915]/65 p-1.5 backdrop-blur-[1px]"
+        >
+          {(slot.companions ?? []).map((comp) => {
+            const compProf = resolveNpcProfile(comp.name);
+            const hpPct = Math.max(
+              0,
+              Math.min(100, (comp.hp / comp.maxHp) * 100)
+            );
+            return (
+              <div key={comp.id} className="flex items-center gap-2">
+                {compProf && <NpcPortraitCanvas profile={compProf} size={26} />}
+                <div className="min-w-0 flex-1">
+                  <div className="flex justify-between text-[10px] font-semibold text-[#F4EFE6]">
+                    <span className="truncate">{comp.name.split(' ')[0]}</span>
+                    <span className="font-mono text-[9px] text-[#C8BFA8]">
+                      {comp.hp}/{comp.maxHp}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 h-1 w-full bg-[#140F0C]">
+                    <div
+                      className="h-full bg-[#4A7352]"
+                      style={{ width: `${hpPct}%` }}
+                    />
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </aside>
+      )}
 
       {/* TOP-RIGHT ASTROLABE SUNDIAL & STITCHED COIN POUCH */}
       <header className="pointer-events-auto fixed top-3 right-3 z-20 flex flex-col items-end gap-2">
@@ -646,26 +737,140 @@ export function GameHud({ slot }: GameHudProps) {
 
           <WeatherBadge weather={worldState.weather} />
 
+          {worldState.activeEvent &&
+            (eventCollapsed || eventDismissedId === worldState.activeEvent.id) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEventDismissedId(null);
+                  setEventCollapsed(false);
+                }}
+                title={`${worldState.activeEvent.title}: ${worldState.activeEvent.description}`}
+                className="inline-flex items-center gap-1 border border-[#8B2635] bg-[#8B2635]/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#F4EFE6]"
+              >
+                <Flame className="h-3 w-3 text-[#E66B27]" />
+              </button>
+            )}
+
           {/* Stitched Coin Pouch */}
-          <div className="flex items-center gap-1.5 border border-dashed border-[#A67C37]/70 bg-[#1E1915] px-2.5 py-1 font-mono text-xs font-bold text-[#C99E4C]">
+          <div
+            title={`${Math.round(inventory.gold).toLocaleString()}g`}
+            className="flex items-center gap-1.5 border border-dashed border-[#A67C37]/70 bg-[#1E1915] px-2.5 py-1 font-mono text-xs font-bold text-[#C99E4C] tabular-nums"
+          >
             <Coins className="h-3.5 w-3.5 text-[#C99E4C]" />
             <span>{formatGold(inventory.gold)}</span>
           </div>
         </div>
 
-        {worldState.activeEvent && (
-          <div className="parchment-surface brass-bezel max-w-xs px-3 py-1.5 text-right text-[11px]">
-            <span className="font-display font-bold text-[#8B2635]">
-              {worldState.activeEvent.title}:
-            </span>{' '}
-            <span className="italic text-[#5C5346]">
-              {worldState.activeEvent.description}
-            </span>
-          </div>
-        )}
+        {/* Relocated Compact Menu, Audio & Save Toolbar */}
+        <div className="flex flex-wrap items-center justify-end gap-1">
+          <button
+            type="button"
+            onClick={() => setDrawerTab('character')}
+            className={`keycap-iron relative inline-flex items-center gap-1 px-2 py-1 font-display text-[10px] font-semibold ${
+              drawerTab === 'character'
+                ? 'border-[#C99E4C] text-[#C99E4C]'
+                : 'text-[#EAE2D3]'
+            }`}
+          >
+            <User className="h-3 w-3 text-[#C99E4C]" />
+            <span>[V] Folio</span>
+            {hasUnspentPoints && (
+              <span className="h-1.5 w-1.5 rounded-full bg-[#D96B27]" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setDrawerTab('chronicle')}
+            className={`keycap-iron inline-flex items-center gap-1 px-2 py-1 font-display text-[10px] font-semibold ${
+              drawerTab === 'chronicle'
+                ? 'border-[#C99E4C] text-[#C99E4C]'
+                : 'text-[#EAE2D3]'
+            }`}
+          >
+            <ScrollText className="h-3 w-3 text-[#C99E4C]" />
+            <span>[L] Journal</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setDrawerTab(null);
+              setMapOpen((prev) => !prev);
+            }}
+            className={`keycap-iron inline-flex items-center gap-1 px-2 py-1 font-display text-[10px] font-semibold ${
+              mapOpen ? 'border-[#C99E4C] text-[#C99E4C]' : 'text-[#EAE2D3]'
+            }`}
+          >
+            <MapIcon className="h-3 w-3 text-[#C99E4C]" />
+            <span>[M] Map</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setBgmMuted(bgmEngine.toggleMute())}
+            title={bgmMuted ? 'Unmute Music (BGM)' : 'Mute Music (BGM)'}
+            className="keycap-iron inline-flex items-center px-1.5 py-1"
+            aria-label={bgmMuted ? 'Unmute BGM' : 'Mute BGM'}
+          >
+            <Music
+              className={`h-3 w-3 ${bgmMuted ? 'text-[#8B2635] opacity-60' : 'text-[#C99E4C]'}`}
+            />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSfxMuted(sfxEngine.toggleMute())}
+            title={sfxMuted ? 'Unmute Audio SFX' : 'Mute Audio SFX'}
+            className="keycap-iron inline-flex items-center px-1.5 py-1"
+            aria-label={sfxMuted ? 'Unmute SFX' : 'Mute SFX'}
+          >
+            {sfxMuted ? (
+              <VolumeX className="h-3 w-3 text-[#8B2635]" />
+            ) : (
+              <Volume2 className="h-3 w-3 text-[#3A5A40]" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={saveAndReturnToSlots}
+            disabled={isLoading}
+            className="keycap-iron inline-flex items-center gap-1 px-2 py-1 font-display text-[10px] font-semibold text-[#F4EFE6] disabled:opacity-50"
+          >
+            <LogOut className="h-3 w-3 text-[#8B2635]" />
+            <span>[ESC] Save</span>
+          </button>
+        </div>
+
+        {worldState.activeEvent &&
+          !eventCollapsed &&
+          eventDismissedId !== worldState.activeEvent.id && (
+            <div className="parchment-surface brass-bezel flex max-w-xs items-start gap-2 px-3 py-1.5 text-right text-[11px]">
+              <div className="flex-1">
+                <span className="font-display font-bold text-[#8B2635]">
+                  {worldState.activeEvent.title}:
+                </span>{' '}
+                <span className="italic text-[#5C5346]">
+                  {worldState.activeEvent.description}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  setEventDismissedId(worldState.activeEvent?.id ?? null)
+                }
+                className="shrink-0 p-0.5 text-[#5C5346] hover:text-[#8B2635]"
+                aria-label="Dismiss Event Banner"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          )}
       </header>
 
-      {/* BOTTOM ACTION DOCK: CONTEXT PROMPT, 1-4 KEYCAPS & MENU KEYCAPS */}
+      {/* BOTTOM-CENTER SQUARE QUICK SLOTS & OPTIONAL [?] CONTROLS */}
       <div className="pointer-events-none fixed right-0 bottom-3 left-0 z-20 flex flex-col items-center gap-2 px-3">
         {nearbyEntity && (
           <button
@@ -683,156 +888,280 @@ export function GameHud({ slot }: GameHudProps) {
           </button>
         )}
 
-        {/* Heavy Iron-Rimmed Tactile Keycaps Dock */}
-        <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5">
-          {[0, 1, 2, 3].map((idx) => (
-            <div
-              key={idx}
-              className="keycap-iron flex items-center gap-1.5 px-2.5 py-1.5 font-mono text-[10px] text-[#EAE2D3]"
-            >
-              <span className="border border-[#7A5C29] bg-[#1E1915] px-1 font-bold text-[#C99E4C]">
-                {idx + 1}
-              </span>
-              <span className="max-w-[110px] truncate">
-                {renderHotbarLabel(hotbar[idx] ?? null)}
-              </span>
-            </div>
-          ))}
+        <div className="pointer-events-auto flex items-center gap-2">
+          {/* 3 Dedicated Active Skill Slots (Z, X, C) */}
+          <div className="flex items-center gap-1.5">
+            {(['Z', 'X', 'C'] as const).map((keyLabel, idx) => {
+              const rawId = skillHotbar[idx] ?? null;
+              const skillId = rawId
+                ? rawId.startsWith('skill:')
+                  ? rawId.slice(6)
+                  : rawId
+                : null;
+              const skillDef = skillId ? SKILL_BY_ID[skillId] : undefined;
+              const learned = skillId ? character.skills[skillId] : undefined;
+              const cd = skillId ? (skillCooldowns[skillId] ?? 0) : 0;
+              const cdPct =
+                skillDef && skillDef.cooldownSec > 0
+                  ? Math.min(100, (cd / skillDef.cooldownSec) * 100)
+                  : 0;
+              const insufficient =
+                skillDef &&
+                (character.vitals.mp < skillDef.mpCost ||
+                  character.vitals.stamina < skillDef.staminaCost);
 
-          <span className="mx-1 hidden h-6 w-[1px] bg-[#7A5C29]/50 sm:inline-block" />
+              return (
+                <button
+                  key={keyLabel}
+                  type="button"
+                  onClick={() => {
+                    if (skillId && learned) {
+                      window.dispatchEvent(
+                        new CustomEvent('coa:cast-skill', { detail: skillId })
+                      );
+                    }
+                  }}
+                  onMouseEnter={(e) => {
+                    if (skillDef) {
+                      const costTxt = [
+                        skillDef.mpCost > 0 ? `${skillDef.mpCost} MP` : null,
+                        skillDef.staminaCost > 0
+                          ? `${skillDef.staminaCost} STA`
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ');
+                      setHoveredQuickSlot({
+                        title: `${skillDef.name}${learned ? ` (Lv.${learned.level})` : ' (Unlearned)'}`,
+                        tag: `SKILL [${keyLabel}]`,
+                        desc: `${skillDef.description} | ${costTxt} | CD: ${skillDef.cooldownSec}s`,
+                        x: e.clientX,
+                        y: e.clientY,
+                      });
+                    }
+                  }}
+                  onMouseMove={(e) =>
+                    setHoveredQuickSlot((prev) =>
+                      prev ? { ...prev, x: e.clientX, y: e.clientY } : null
+                    )
+                  }
+                  onMouseLeave={() => setHoveredQuickSlot(null)}
+                  className={`recessed-socket relative flex h-12 w-12 items-center justify-center overflow-hidden border-2 transition-transform hover:scale-105 active:translate-y-[1px] ${
+                    learned && !insufficient
+                      ? 'border-[#8B2635] bg-[#281619]'
+                      : 'border-[#7A5C29]/70 bg-[#211812]'
+                  } ${skillDef && (!learned || insufficient) ? 'opacity-55' : ''}`}
+                >
+                  <span className="absolute top-0.5 left-1 z-10 font-mono text-[9px] font-bold leading-none text-[#E5C16C]">
+                    {keyLabel}
+                  </span>
+                  {skillId && <SkillIconCanvas skillId={skillId} size={30} />}
+                  {skillDef && (
+                    <span className="absolute right-0.5 bottom-0.5 z-10 bg-[#140F0C]/90 px-1 font-mono text-[8px] font-bold leading-none text-[#92C5EB]">
+                      {skillDef.mpCost > 0
+                        ? `${skillDef.mpCost}M`
+                        : `${skillDef.staminaCost}S`}
+                    </span>
+                  )}
+                  {cd > 0 && (
+                    <div
+                      className="pointer-events-none absolute right-0 bottom-0 left-0 flex items-center justify-center bg-[#140F0C]/80 font-mono text-[10px] font-bold text-[#F4EFE6]"
+                      style={{ height: `${cdPct}%` }}
+                    >
+                      {cd.toFixed(1)}
+                    </div>
+                  )}
+                </button>
+              );
+            })}
+          </div>
 
+          <span className="h-8 w-[1px] bg-[#A67C37]/60" />
+
+          {/* 4 Item Quick Slots (1-4) */}
+          {[0, 1, 2, 3].map((idx) => {
+            const entry = hotbar[idx] ?? null;
+            const isItem = Boolean(entry?.startsWith('item:'));
+            const rawId = isItem && entry ? entry.slice(5) : '';
+            const foundItem = isItem
+              ? inventory.items.find((i) => i.templateId === rawId)
+              : undefined;
+            const itemTpl = isItem ? ITEM_TEMPLATES[rawId] : undefined;
+
+            const displayItem =
+              foundItem ??
+              (itemTpl
+                ? { ...itemTpl, id: `hud-qs-${rawId}`, quantity: 0 }
+                : undefined);
+
+            const handleQuickUse = () => {
+              if (foundItem) {
+                void useItem(foundItem.id);
+              }
+            };
+
+            return (
+              <button
+                key={idx}
+                type="button"
+                onClick={handleQuickUse}
+                onMouseEnter={(e) => {
+                  if (displayItem) {
+                    setHoveredQuickSlot({
+                      title: displayItem.name,
+                      tag: displayItem.category.toUpperCase(),
+                      desc: displayItem.description,
+                      x: e.clientX,
+                      y: e.clientY,
+                    });
+                  }
+                }}
+                onMouseMove={(e) =>
+                  setHoveredQuickSlot((prev) =>
+                    prev ? { ...prev, x: e.clientX, y: e.clientY } : null
+                  )
+                }
+                onMouseLeave={() => setHoveredQuickSlot(null)}
+                className="recessed-socket relative flex h-12 w-12 items-center justify-center border-2 border-[#7A5C29] bg-[#211812] transition-transform hover:scale-105 active:translate-y-[1px]"
+              >
+                <span className="absolute top-0.5 left-1 font-mono text-[9px] font-bold leading-none text-[#C99E4C]">
+                  {idx + 1}
+                </span>
+                {displayItem && <ItemIconCanvas item={displayItem} size={30} />}
+                {foundItem && foundItem.quantity > 0 && (
+                  <span className="absolute right-0.5 bottom-0.5 bg-[#140F0C]/90 px-1 font-mono text-[9px] font-bold leading-none text-[#F4EFE6] tabular-nums">
+                    {foundItem.quantity}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+
+          {/* Classic Three-Dot (...) Square Inventory Slot */}
           <button
             type="button"
-            onClick={() => setDrawerTab('character')}
-            className={`keycap-iron relative inline-flex items-center gap-1.5 px-2.5 py-1.5 font-display text-[11px] font-semibold ${
-              drawerTab === 'character'
-                ? 'border-[#C99E4C] text-[#C99E4C]'
-                : 'text-[#EAE2D3]'
-            }`}
-          >
-            <User className="h-3.5 w-3.5 text-[#C99E4C]" />
-            <span>[C] Folio</span>
-            {hasUnspentPoints && (
-              <span className="h-2 w-2 rounded-full bg-[#D96B27]" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setDrawerTab('inventory')}
-            className={`keycap-iron inline-flex items-center gap-1.5 px-2.5 py-1.5 font-display text-[11px] font-semibold ${
+            onClick={() =>
+              setDrawerTab((prev) => (prev === 'inventory' ? null : 'inventory'))
+            }
+            onMouseEnter={(e) =>
+              setHoveredQuickSlot({
+                title: 'Open Pack & Gear [I]',
+                tag: 'INVENTORY',
+                desc: 'Inspect carried items, equip gear, and manage quick slots.',
+                x: e.clientX,
+                y: e.clientY,
+              })
+            }
+            onMouseMove={(e) =>
+              setHoveredQuickSlot((prev) =>
+                prev ? { ...prev, x: e.clientX, y: e.clientY } : null
+              )
+            }
+            onMouseLeave={() => setHoveredQuickSlot(null)}
+            aria-label="Open Pack & Gear [I]"
+            className={`recessed-socket relative flex h-12 w-12 items-center justify-center gap-1 border-2 transition-transform hover:scale-105 active:translate-y-[1px] ${
               drawerTab === 'inventory'
-                ? 'border-[#C99E4C] text-[#C99E4C]'
-                : 'text-[#EAE2D3]'
+                ? 'border-[#C99E4C] bg-[#3A5A40]'
+                : 'border-[#A67C37] bg-[#2D4732] hover:bg-[#3A5A40]'
             }`}
           >
-            <Backpack className="h-3.5 w-3.5 text-[#C99E4C]" />
-            <span>[I] Pack</span>
+            <span className="h-1.5 w-1.5 bg-[#F4EFE6] shadow-[1px_1px_0_#241C18]" />
+            <span className="h-1.5 w-1.5 bg-[#F4EFE6] shadow-[1px_1px_0_#241C18]" />
+            <span className="h-1.5 w-1.5 bg-[#F4EFE6] shadow-[1px_1px_0_#241C18]" />
           </button>
 
           <button
             type="button"
-            onClick={() => setDrawerTab('chronicle')}
-            className={`keycap-iron inline-flex items-center gap-1.5 px-2.5 py-1.5 font-display text-[11px] font-semibold ${
-              drawerTab === 'chronicle'
-                ? 'border-[#C99E4C] text-[#C99E4C]'
-                : 'text-[#EAE2D3]'
-            }`}
+            onClick={() => setShowControls((p) => !p)}
+            title="Toggle Controls Legend"
+            className="keycap-iron flex h-8 w-8 items-center justify-center text-[#C99E4C]"
+            aria-label="Toggle Controls Legend"
           >
-            <ScrollText className="h-3.5 w-3.5 text-[#C99E4C]" />
-            <span>[L] Journal</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setDrawerTab(null);
-              setMapOpen((prev) => !prev);
-            }}
-            className={`keycap-iron inline-flex items-center gap-1.5 px-2.5 py-1.5 font-display text-[11px] font-semibold ${
-              mapOpen ? 'border-[#C99E4C] text-[#C99E4C]' : 'text-[#EAE2D3]'
-            }`}
-          >
-            <MapIcon className="h-3.5 w-3.5 text-[#C99E4C]" />
-            <span>[M] Map</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setBgmMuted(bgmEngine.toggleMute())}
-            title={bgmMuted ? 'Unmute Music (BGM)' : 'Mute Music (BGM)'}
-            className="keycap-iron inline-flex items-center px-2 py-1.5"
-            aria-label={bgmMuted ? 'Unmute BGM' : 'Mute BGM'}
-          >
-            <Music
-              className={`h-3.5 w-3.5 ${bgmMuted ? 'text-[#8B2635] opacity-60' : 'text-[#C99E4C]'}`}
-            />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSfxMuted(sfxEngine.toggleMute())}
-            title={sfxMuted ? 'Unmute Audio SFX' : 'Mute Audio SFX'}
-            className="keycap-iron inline-flex items-center px-2 py-1.5"
-            aria-label={sfxMuted ? 'Unmute SFX' : 'Mute SFX'}
-          >
-            {sfxMuted ? (
-              <VolumeX className="h-3.5 w-3.5 text-[#8B2635]" />
-            ) : (
-              <Volume2 className="h-3.5 w-3.5 text-[#3A5A40]" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={saveAndReturnToSlots}
-            disabled={isLoading}
-            className="keycap-iron inline-flex items-center gap-1.5 px-2.5 py-1.5 font-display text-[11px] font-semibold text-[#F4EFE6] disabled:opacity-50"
-          >
-            <LogOut className="h-3.5 w-3.5 text-[#8B2635]" />
-            <span>[ESC] Save</span>
+            <HelpCircle className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="parchment-surface brass-bezel px-3.5 py-1 font-mono text-[10px] text-[#5C5346]">
-          <strong className="text-[#1E1B18]">WASD</strong> Move{' '}
-          <span className="text-[#B8AC92]">|</span>{' '}
-          <strong className="text-[#1E1B18]">SPACE</strong> Jump{' '}
-          <span className="text-[#B8AC92]">|</span>{' '}
-          <strong className="text-[#1E1B18]">SHIFT</strong> Sneak{' '}
-          <span className="text-[#B8AC92]">|</span>{' '}
-          <strong className="text-[#1E1B18]">CLICK/J</strong> Strike{' '}
-          <span className="text-[#B8AC92]">|</span>{' '}
-          <strong className="text-[#1E1B18]">E</strong> Interact
-        </div>
+        {showControls && (
+          <div className="parchment-surface brass-bezel px-3.5 py-1 font-mono text-[10px] text-[#5C5346]">
+            <strong className="text-[#1E1B18]">WASD</strong> Move{' '}
+            <span className="text-[#B8AC92]">|</span>{' '}
+            <strong className="text-[#1E1B18]">SPACE</strong> Jump{' '}
+            <span className="text-[#B8AC92]">|</span>{' '}
+            <strong className="text-[#1E1B18]">Z/X/C</strong> Skills{' '}
+            <span className="text-[#B8AC92]">|</span>{' '}
+            <strong className="text-[#1E1B18]">1-4</strong> Items{' '}
+            <span className="text-[#B8AC92]">|</span>{' '}
+            <strong className="text-[#1E1B18]">V</strong> Folio{' '}
+            <span className="text-[#B8AC92]">|</span>{' '}
+            <strong className="text-[#1E1B18]">I</strong> Pack{' '}
+            <span className="text-[#B8AC92]">|</span>{' '}
+            <strong className="text-[#1E1B18]">E</strong> Interact
+          </div>
+        )}
       </div>
 
-      {/* CONTEXTUAL WORLD INTERACTION MODAL */}
-      <InteractionModal
-        entity={activeEntity}
-        slot={slot}
-        equippedTool={equippedTool}
-        shopDiscountPct={derivedStats.shopDiscountPct}
-        onClose={() => setActiveEntity(null)}
-        onApplyOutcome={applyOutcome}
-        onUpdateSlot={updateSlot}
-        onDiscoverRace={(raceId) => discoverRace(raceId, slot.slotId)}
-        onRetire={retireActiveCharacter}
-      />
+      {hoveredQuickSlot &&
+        createPortal(
+          <div
+            style={{
+              position: 'fixed',
+              left: Math.max(
+                12,
+                Math.min(window.innerWidth - 252, hoveredQuickSlot.x + 12)
+              ),
+              top: Math.max(12, hoveredQuickSlot.y - 105),
+              zIndex: 9999,
+              pointerEvents: 'none',
+            }}
+            className="parchment-surface brass-bezel w-[240px] p-2.5 text-xs shadow-[0_12px_26px_rgba(0,0,0,0.65)]"
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-[#B8AC92] pb-1">
+              <span className="font-display font-bold text-[#1E1B18]">
+                {hoveredQuickSlot.title}
+              </span>
+              <span className="border border-[#A67C37] bg-[#EAE2D3] px-1 font-mono text-[8px] font-bold text-[#8B2635]">
+                {hoveredQuickSlot.tag}
+              </span>
+            </div>
+            <p className="mt-1 text-[11px] italic leading-snug text-[#5C5346]">
+              {hoveredQuickSlot.desc}
+            </p>
+          </div>,
+          document.body
+        )}
 
-      {/* PARCHMENT LEDGER DRAWERS ([C], [I], [L]) */}
-      <LedgerDrawers
-        activeTab={drawerTab}
-        slot={slot}
-        onClose={() => setDrawerTab(null)}
-      />
+      {/* CONTEXTUAL WORLD INTERACTION MODAL */}
+      <ModalErrorBoundary onReset={() => setActiveEntity(null)}>
+        <InteractionModal
+          entity={activeEntity}
+          slot={slot}
+          equippedTool={equippedTool}
+          shopDiscountPct={derivedStats.shopDiscountPct}
+          onClose={() => setActiveEntity(null)}
+          onApplyOutcome={applyOutcome}
+          onUpdateSlot={updateSlot}
+          onDiscoverRace={(raceId) => discoverRace(raceId, slot.slotId)}
+          onRetire={retireActiveCharacter}
+        />
+      </ModalErrorBoundary>
+
+      {/* PARCHMENT LEDGER DRAWERS ([V], [I], [L]) */}
+      <ModalErrorBoundary onReset={() => setDrawerTab(null)}>
+        <LedgerDrawers
+          activeTab={drawerTab}
+          slot={slot}
+          onClose={() => setDrawerTab(null)}
+        />
+      </ModalErrorBoundary>
 
       {/* PARCHMENT REGION MAP ([M]) */}
-      <RegionMapModal
-        isOpen={mapOpen}
-        currentZoneId={worldState.currentLocationId}
-        onClose={() => setMapOpen(false)}
-      />
+      <ModalErrorBoundary onReset={() => setMapOpen(false)}>
+        <RegionMapModal
+          isOpen={mapOpen}
+          currentZoneId={worldState.currentLocationId}
+          onClose={() => setMapOpen(false)}
+        />
+      </ModalErrorBoundary>
     </div>
   );
 }

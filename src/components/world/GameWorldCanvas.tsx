@@ -113,6 +113,7 @@ interface GameWorldCanvasProps {
   mp: number;
   stamina: number;
   hotbar: (string | null)[];
+  skillHotbar: (string | null)[];
   companions: CompanionState[];
   bounties: BountyContract[];
   isBloodMoonNight: boolean;
@@ -123,6 +124,7 @@ interface GameWorldCanvasProps {
   isModalOpen: boolean;
   dungeonState?: DungeonState | null;
   onCombatStateChange?: (inCombat: boolean) => void;
+  onSkillCooldownsChange?: (cds: Record<string, number>) => void;
   onSneakChange?: (sneaking: boolean) => void;
   onSentToJail: () => void;
   onSkirmishAssist: () => void;
@@ -358,6 +360,7 @@ export function GameWorldCanvas({
   mp,
   stamina,
   hotbar,
+  skillHotbar,
   companions,
   bounties,
   isBloodMoonNight,
@@ -367,6 +370,7 @@ export function GameWorldCanvas({
   agiStat,
   isModalOpen,
   onCombatStateChange,
+  onSkillCooldownsChange,
   onSneakChange,
   onSentToJail,
   onSkirmishAssist,
@@ -426,6 +430,8 @@ export function GameWorldCanvas({
     swingCooldown: 0,
     portalCooldown: 0.8,
     skillCooldowns: new Map<string, number>(),
+    cooldownSyncTimer: 0,
+    hadCooldowns: false,
     hitFlashes: new Map<string, number>(),
     monsters: createZoneMonsters(initialZone, bounties, isBloodMoonNight),
     guards: createZoneGuards(initialZone),
@@ -451,6 +457,7 @@ export function GameWorldCanvas({
     mp,
     stamina,
     hotbar,
+    skillHotbar,
     companions,
     bounties,
     isBloodMoonNight,
@@ -461,6 +468,7 @@ export function GameWorldCanvas({
     isModalOpen,
     dungeonState,
     onCombatStateChange,
+    onSkillCooldownsChange,
     onSneakChange,
     onSentToJail,
     onSkirmishAssist,
@@ -484,6 +492,7 @@ export function GameWorldCanvas({
     mp,
     stamina,
     hotbar,
+    skillHotbar,
     companions,
     bounties,
     isBloodMoonNight,
@@ -494,6 +503,7 @@ export function GameWorldCanvas({
     isModalOpen,
     dungeonState,
     onCombatStateChange,
+    onSkillCooldownsChange,
     onSneakChange,
     onSentToJail,
     onSkirmishAssist,
@@ -695,8 +705,94 @@ export function GameWorldCanvas({
     }
   };
 
-  const triggerHotbarSlot = (slotIdx: number) => {
+  const triggerActiveSkill = (skillId: string) => {
     const st = stateRef.current;
+    const p = propsRef.current;
+    if (p.isModalOpen) return;
+
+    const learned = p.skills[skillId];
+    const def = SKILL_BY_ID[skillId];
+    if (!learned || !def || def.kind !== 'active') return;
+    if ((st.skillCooldowns.get(skillId) ?? 0) > 0) return;
+    if (p.mp < def.mpCost || p.stamina < def.staminaCost) {
+      st.feedbacks.push({
+        x: st.x,
+        y: st.y - 24,
+        text: p.mp < def.mpCost ? 'Low MP' : 'Low Stamina',
+        color: '#8B2635',
+        life: 0.8,
+      });
+      return;
+    }
+
+    st.skillCooldowns.set(skillId, def.cooldownSec);
+
+    const dirVec =
+      st.facing === 'right'
+        ? { dx: 1, dy: 0 }
+        : st.facing === 'left'
+          ? { dx: -1, dy: 0 }
+          : st.facing === 'up'
+            ? { dx: 0, dy: -1 }
+            : { dx: 0, dy: 1 };
+
+    if (skillId === 'heavy_smash') {
+      st.slashWaveTimer = 0.25;
+      const dmg = Math.round(
+        p.derivedStats.meleeDamage * (1.6 + learned.level * 0.04)
+      );
+      for (const m of st.monsters) {
+        if (m.hp <= 0) continue;
+        if (Math.hypot(m.x - st.x, m.y - st.y) <= 56) {
+          const dx = m.x - st.x || 1;
+          const dy = m.y - st.y;
+          const len = Math.hypot(dx, dy) || 1;
+          damageMonster(m, dmg, true, (dx / len) * 160, (dy / len) * 160);
+        }
+      }
+      p.onUseActiveSkill(skillId, def.mpCost, def.staminaCost);
+    } else if (skillId === 'fireball') {
+      const dmg = Math.round(14 + p.intStat * 2.2 + learned.level * 2);
+      st.projectiles.push({
+        x: st.x + dirVec.dx * 10,
+        y: st.y + dirVec.dy * 10,
+        vx: dirVec.dx * 210,
+        vy: dirVec.dy * 210,
+        damage: dmg,
+        fromPlayer: true,
+        color: '#D96B27',
+        radius: 5,
+        life: 1.4,
+      });
+      p.onUseActiveSkill(skillId, def.mpCost, def.staminaCost);
+    } else if (skillId === 'dark_necromancy') {
+      const dmg = Math.round(12 + p.intStat * 1.8 + learned.level * 1.5);
+      st.projectiles.push({
+        x: st.x + dirVec.dx * 10,
+        y: st.y + dirVec.dy * 10,
+        vx: dirVec.dx * 195,
+        vy: dirVec.dy * 195,
+        damage: dmg,
+        fromPlayer: true,
+        lifeDrain: true,
+        color: '#8B2635',
+        radius: 5,
+        life: 1.4,
+      });
+      p.onUseActiveSkill(skillId, def.mpCost, def.staminaCost);
+    }
+  };
+
+  const triggerSkillSlot = (skillIdx: number) => {
+    const p = propsRef.current;
+    if (p.isModalOpen) return;
+    const raw = p.skillHotbar[skillIdx];
+    if (!raw) return;
+    const skillId = raw.startsWith('skill:') ? raw.slice(6) : raw;
+    triggerActiveSkill(skillId);
+  };
+
+  const triggerHotbarSlot = (slotIdx: number) => {
     const p = propsRef.current;
     if (p.isModalOpen) return;
     const entry = p.hotbar[slotIdx];
@@ -704,82 +800,6 @@ export function GameWorldCanvas({
 
     if (entry.startsWith('item:')) {
       p.onUseHotbarItem(entry.slice(5));
-      return;
-    }
-
-    if (entry.startsWith('skill:')) {
-      const skillId = entry.slice(6);
-      const learned = p.skills[skillId];
-      const def = SKILL_BY_ID[skillId];
-      if (!learned || !def || def.kind !== 'active') return;
-      if ((st.skillCooldowns.get(skillId) ?? 0) > 0) return;
-      if (p.mp < def.mpCost || p.stamina < def.staminaCost) {
-        st.feedbacks.push({
-          x: st.x,
-          y: st.y - 24,
-          text: p.mp < def.mpCost ? 'Low MP' : 'Low Stamina',
-          color: '#8B2635',
-          life: 0.8,
-        });
-        return;
-      }
-
-      st.skillCooldowns.set(skillId, def.cooldownSec);
-
-      const dirVec =
-        st.facing === 'right'
-          ? { dx: 1, dy: 0 }
-          : st.facing === 'left'
-            ? { dx: -1, dy: 0 }
-            : st.facing === 'up'
-              ? { dx: 0, dy: -1 }
-              : { dx: 0, dy: 1 };
-
-      if (skillId === 'heavy_smash') {
-        st.slashWaveTimer = 0.25;
-        const dmg = Math.round(
-          p.derivedStats.meleeDamage * (1.6 + learned.level * 0.04)
-        );
-        for (const m of st.monsters) {
-          if (m.hp <= 0) continue;
-          if (Math.hypot(m.x - st.x, m.y - st.y) <= 56) {
-            const dx = m.x - st.x || 1;
-            const dy = m.y - st.y;
-            const len = Math.hypot(dx, dy) || 1;
-            damageMonster(m, dmg, true, (dx / len) * 160, (dy / len) * 160);
-          }
-        }
-        p.onUseActiveSkill(skillId, def.mpCost, def.staminaCost);
-      } else if (skillId === 'fireball') {
-        const dmg = Math.round(14 + p.intStat * 2.2 + learned.level * 2);
-        st.projectiles.push({
-          x: st.x + dirVec.dx * 10,
-          y: st.y + dirVec.dy * 10,
-          vx: dirVec.dx * 210,
-          vy: dirVec.dy * 210,
-          damage: dmg,
-          fromPlayer: true,
-          color: '#D96B27',
-          radius: 5,
-          life: 1.4,
-        });
-        p.onUseActiveSkill(skillId, def.mpCost, def.staminaCost);
-      } else if (skillId === 'dark_necromancy') {
-        const dmg = Math.round(12 + p.intStat * 1.8 + learned.level * 1.5);
-        st.projectiles.push({
-          x: st.x + dirVec.dx * 10,
-          y: st.y + dirVec.dy * 10,
-          vx: dirVec.dx * 195,
-          vy: dirVec.dy * 195,
-          damage: dmg,
-          fromPlayer: true,
-          lifeDrain: true,
-          color: '#8B2635',
-          radius: 5,
-          life: 1.4,
-        });
-        p.onUseActiveSkill(skillId, def.mpCost, def.staminaCost);
-      }
     }
   };
 
@@ -852,7 +872,18 @@ export function GameWorldCanvas({
         }
       } else if (['1', '2', '3', '4'].includes(key)) {
         triggerHotbarSlot(Number(key) - 1);
+      } else if (key === 'z') {
+        triggerSkillSlot(0);
+      } else if (key === 'x') {
+        triggerSkillSlot(1);
+      } else if (key === 'c') {
+        triggerSkillSlot(2);
       }
+    };
+
+    const handleCastSkillEvent = (e: Event) => {
+      const skillId = (e as CustomEvent<string>).detail;
+      if (skillId) triggerActiveSkill(skillId);
     };
 
     const handleKeyUp = (e: KeyboardEvent) => {
@@ -866,11 +897,13 @@ export function GameWorldCanvas({
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('keyup', handleKeyUp);
     window.addEventListener('blur', handleBlur);
+    window.addEventListener('coa:cast-skill', handleCastSkillEvent);
 
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
       window.removeEventListener('blur', handleBlur);
+      window.removeEventListener('coa:cast-skill', handleCastSkillEvent);
     };
   }, []);
 
@@ -970,6 +1003,16 @@ export function GameWorldCanvas({
       for (const [sid, cd] of st.skillCooldowns.entries()) {
         if (cd - dt <= 0) st.skillCooldowns.delete(sid);
         else st.skillCooldowns.set(sid, cd - dt);
+      }
+      st.cooldownSyncTimer += dt;
+      if (
+        p.onSkillCooldownsChange &&
+        (st.skillCooldowns.size > 0 || st.hadCooldowns) &&
+        st.cooldownSyncTimer >= 0.08
+      ) {
+        st.cooldownSyncTimer = 0;
+        st.hadCooldowns = st.skillCooldowns.size > 0;
+        p.onSkillCooldownsChange(Object.fromEntries(st.skillCooldowns.entries()));
       }
 
       // Player Movement (affected by Equipment Weight Penalty)
@@ -1691,6 +1734,49 @@ export function GameWorldCanvas({
         }
 
         ctx.restore();
+
+        // Off-camera Bounty Target Directional Pointer
+        const activeBountyTarget = st.monsters.find(
+          (m) => m.bountyId && m.hp > 0
+        );
+        if (activeBountyTarget) {
+          const sx = activeBountyTarget.x - camX;
+          const sy = activeBountyTarget.y - camY;
+          if (
+            sx < 8 ||
+            sx > p.viewport.w - 8 ||
+            sy < 8 ||
+            sy > p.viewport.h - 8
+          ) {
+            const cx = p.viewport.w / 2;
+            const cy = p.viewport.h / 2;
+            const angle = Math.atan2(sy - cy, sx - cx);
+            const pad = 20;
+            const px = Math.max(pad, Math.min(p.viewport.w - pad, sx));
+            const py = Math.max(pad, Math.min(p.viewport.h - pad, sy));
+
+            ctx.save();
+            ctx.translate(px, py);
+            ctx.rotate(angle);
+            ctx.fillStyle = '#241C18';
+            ctx.beginPath();
+            ctx.moveTo(9, 0);
+            ctx.lineTo(-6, -6);
+            ctx.lineTo(-4, 0);
+            ctx.lineTo(-6, 6);
+            ctx.closePath();
+            ctx.fill();
+            ctx.fillStyle = '#D96B27';
+            ctx.beginPath();
+            ctx.moveTo(7, 0);
+            ctx.lineTo(-4, -4);
+            ctx.lineTo(-2, 0);
+            ctx.lineTo(-4, 4);
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
+          }
+        }
 
         // Weather Particles (screen space)
         if (p.weather === 'rain') {

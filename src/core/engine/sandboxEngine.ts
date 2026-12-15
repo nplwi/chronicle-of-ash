@@ -101,6 +101,15 @@ export function depositToChest(
     .map((i) => (i.id === itemId ? { ...i, quantity: i.quantity - 1 } : i))
     .filter((i) => i.quantity > 0);
 
+  const stillHasTemplate = nextInvItems.some(
+    (i) => i.templateId === item.templateId
+  );
+  const nextHotbar = stillHasTemplate
+    ? slot.character.hotbar
+    : (slot.character.hotbar ?? []).map((entry) =>
+        entry === `item:${item.templateId}` ? null : entry
+      );
+
   const nextChestItems = mergeInventoryItem(
     prop.chestItems,
     { ...item, quantity: 1 },
@@ -110,6 +119,10 @@ export function depositToChest(
   return {
     ...slot,
     updatedAt: new Date().toISOString(),
+    character: {
+      ...slot.character,
+      hotbar: nextHotbar,
+    },
     inventory: {
       ...slot.inventory,
       items: nextInvItems,

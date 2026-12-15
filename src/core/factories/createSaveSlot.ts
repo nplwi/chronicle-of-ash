@@ -40,12 +40,12 @@ export function createInitialSaveSlot(
           locationId: 'ashford_outskirts',
           lastUpdatedDay: 1,
           listings: {
-            hard_bread: {
-              itemId: 'hard_bread',
-              name: 'Hardtack Loaf',
+            stale_bread: {
+              itemId: 'stale_bread',
+              name: 'Stale Bread',
               basePrice: 4,
               currentPrice: 4,
-              stock: 6,
+              stock: 10,
             },
             linen_bandage: {
               itemId: 'linen_bandage',

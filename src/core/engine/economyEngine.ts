@@ -114,6 +114,8 @@ export function createDefaultCityMarket(
         healing_potion: makeListing('healing_potion', 18, 5),
         stale_bread: makeListing('stale_bread', 4, 10),
         root_turnip: makeListing('root_turnip', 3, 8),
+        book_frost_nova: makeListing('book_frost_nova', 38, 2),
+        book_sanctuary: makeListing('book_sanctuary', 34, 2),
       },
     };
   }
@@ -134,6 +136,8 @@ export function createDefaultCityMarket(
         book_necromancy: makeListing('book_necromancy', 45, 2),
         book_flame: makeListing('book_flame', 34, 2),
         book_stealth: makeListing('book_stealth', 24, 2),
+        book_shadow_dash: makeListing('book_shadow_dash', 34, 2),
+        book_venom_strike: makeListing('book_venom_strike', 34, 2),
         fishing_rod: makeListing('fishing_rod', 24, 2),
       },
     };

@@ -295,7 +295,7 @@ export function GameHud({ slot }: GameHudProps) {
       arch.goldMin +
       Math.floor(Math.random() * (arch.goldMax - arch.goldMin + 1));
     const drops = arch.dropTable
-      .filter((d) => Math.random() < d.chance)
+      .filter((d) => Boolean(d.item) && Math.random() < d.chance)
       .map((d) => d.item);
     await recordCombatVictory({
       archetypeId: arch.id,
@@ -403,6 +403,8 @@ export function GameHud({ slot }: GameHudProps) {
         derivedStats={derivedStats}
         skills={character.skills}
         intStat={character.stats.int}
+        vitStat={character.stats.vit}
+        dexStat={character.stats.dex}
         mp={character.vitals.mp}
         stamina={character.vitals.stamina}
         hotbar={hotbar}

@@ -110,6 +110,8 @@ interface GameWorldCanvasProps {
   derivedStats: DerivedStats;
   skills: Record<string, CharacterSkill>;
   intStat: number;
+  vitStat?: number;
+  dexStat?: number;
   mp: number;
   stamina: number;
   hotbar: (string | null)[];
@@ -357,6 +359,8 @@ export function GameWorldCanvas({
   derivedStats,
   skills,
   intStat,
+  vitStat = 5,
+  dexStat = 5,
   mp,
   stamina,
   hotbar,
@@ -454,6 +458,8 @@ export function GameWorldCanvas({
     derivedStats,
     skills,
     intStat,
+    vitStat,
+    dexStat,
     mp,
     stamina,
     hotbar,
@@ -489,6 +495,8 @@ export function GameWorldCanvas({
     derivedStats,
     skills,
     intStat,
+    vitStat,
+    dexStat,
     mp,
     stamina,
     hotbar,
@@ -778,6 +786,85 @@ export function GameWorldCanvas({
         color: '#8B2635',
         radius: 5,
         life: 1.4,
+      });
+      p.onUseActiveSkill(skillId, def.mpCost, def.staminaCost);
+    } else if (skillId === 'whirlwind_cleave') {
+      st.slashWaveTimer = 0.28;
+      const dmg = Math.round(
+        p.derivedStats.meleeDamage * (1.35 + learned.level * 0.03)
+      );
+      for (const m of st.monsters) {
+        if (m.hp <= 0) continue;
+        if (Math.hypot(m.x - st.x, m.y - st.y) <= 64) {
+          const dx = m.x - st.x || 1;
+          const dy = m.y - st.y;
+          const len = Math.hypot(dx, dy) || 1;
+          damageMonster(m, dmg, false, (dx / len) * 140, (dy / len) * 140);
+        }
+      }
+      p.onUseActiveSkill(skillId, def.mpCost, def.staminaCost);
+    } else if (skillId === 'shadow_dash') {
+      const zone = resolveActiveZone(st.zoneId, p.dungeonState).zone;
+      for (let step = 1; step <= 4; step++) {
+        const nx = st.x + dirVec.dx * 12;
+        const ny = st.y + dirVec.dy * 12;
+        if (canStandAt(zone, nx, ny, st.z)) {
+          st.x = nx;
+          st.y = ny;
+        }
+      }
+      st.feedbacks.push({
+        x: st.x,
+        y: st.y - 20,
+        text: 'SHADOW STEP!',
+        color: '#C9A4E8',
+        life: 0.75,
+      });
+      p.onUseActiveSkill(skillId, def.mpCost, def.staminaCost);
+    } else if (skillId === 'frost_nova') {
+      st.slashWaveTimer = 0.28;
+      const dmg = Math.round(14 + p.intStat * 1.8 + learned.level * 1.6);
+      for (const m of st.monsters) {
+        if (m.hp <= 0) continue;
+        if (Math.hypot(m.x - st.x, m.y - st.y) <= 68) {
+          m.slowTimer = 3.5;
+          damageMonster(m, dmg, false, 0, 0);
+        }
+      }
+      st.feedbacks.push({
+        x: st.x,
+        y: st.y - 22,
+        text: 'FROST NOVA!',
+        color: '#4FD1C5',
+        life: 0.8,
+      });
+      p.onUseActiveSkill(skillId, def.mpCost, def.staminaCost);
+    } else if (skillId === 'sanctuary_mend') {
+      const heal = Math.round(
+        20 + p.intStat * 1.2 + (p.vitStat ?? 5) * 0.8 + learned.level * 2
+      );
+      st.feedbacks.push({
+        x: st.x,
+        y: st.y - 22,
+        text: `+${heal} HP`,
+        color: '#96D463',
+        life: 0.9,
+      });
+      p.onUseActiveSkill(skillId, def.mpCost, def.staminaCost, heal);
+    } else if (skillId === 'venom_volley') {
+      const dmg = Math.round(
+        12 + (p.dexStat ?? 5) * 2.0 + learned.level * 1.5
+      );
+      st.projectiles.push({
+        x: st.x + dirVec.dx * 10,
+        y: st.y + dirVec.dy * 10,
+        vx: dirVec.dx * 255,
+        vy: dirVec.dy * 255,
+        damage: dmg,
+        fromPlayer: true,
+        color: '#4B943D',
+        radius: 4,
+        life: 1.3,
       });
       p.onUseActiveSkill(skillId, def.mpCost, def.staminaCost);
     }

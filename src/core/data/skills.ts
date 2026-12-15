@@ -162,6 +162,71 @@ export const SKILL_CATALOG: SkillDefinition[] = [
     description: 'Steady breathing during long marches and heavy swings.',
     scalingText: '+2 Max Stamina per level',
   },
+  {
+    id: 'whirlwind_cleave',
+    name: 'Whirlwind Cleave',
+    category: 'combat',
+    kind: 'active',
+    maxLevel: 100,
+    mpCost: 0,
+    staminaCost: 18,
+    cooldownSec: 4.5,
+    description:
+      'Spin 360 degrees with your weapon, cleaving every nearby enemy in a wide ring.',
+    scalingText: '135% + 3% Melee DMG/lvl in 64px radius',
+  },
+  {
+    id: 'shadow_dash',
+    name: 'Shadow Step',
+    category: 'survival',
+    kind: 'active',
+    maxLevel: 100,
+    mpCost: 6,
+    staminaCost: 14,
+    cooldownSec: 5,
+    description:
+      'Burst-dash forward through danger, granting brief evasion and a guaranteed next-hit crit.',
+    scalingText: '+Dash distance & guaranteed Crit on next strike',
+  },
+  {
+    id: 'frost_nova',
+    name: 'Frost Nova',
+    category: 'combat',
+    kind: 'active',
+    maxLevel: 100,
+    mpCost: 16,
+    staminaCost: 0,
+    cooldownSec: 5.5,
+    description:
+      'Unleash a freezing radial burst that damages nearby foes and slows them.',
+    scalingText: '14 + 1.8*INT Frost DMG & 3.5s Slow',
+  },
+  {
+    id: 'sanctuary_mend',
+    name: 'Sanctuary Mend',
+    category: 'combat',
+    kind: 'active',
+    maxLevel: 100,
+    mpCost: 14,
+    staminaCost: 0,
+    cooldownSec: 6.5,
+    description:
+      'Channel restorative light to mend wounds scaled by INT and VIT.',
+    scalingText: 'Restores 20 + 1.2*INT + 0.8*VIT + 2*lvl HP',
+  },
+  {
+    id: 'venom_volley',
+    name: 'Venom Strike',
+    category: 'combat',
+    kind: 'active',
+    maxLevel: 100,
+    mpCost: 4,
+    staminaCost: 12,
+    cooldownSec: 4,
+    description:
+      'Fire a high-velocity piercing bolt laced with toxin that deals DEX-scaled damage.',
+    scalingText: '12 + 2.0*DEX + 1.5*lvl DMG + Poison DoT',
+  },
 ];
 
 export const SKILL_BY_ID: Record<string, SkillDefinition> = Object.fromEntries(

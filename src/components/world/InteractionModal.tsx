@@ -78,6 +78,11 @@ const BOOK_STOCK: { key: keyof typeof ITEM_TEMPLATES; basePrice: number }[] = [
   { key: 'book_evasion', basePrice: 26 },
   { key: 'book_stealth', basePrice: 26 },
   { key: 'book_iron_stomach', basePrice: 20 },
+  { key: 'book_whirlwind', basePrice: 36 },
+  { key: 'book_shadow_dash', basePrice: 36 },
+  { key: 'book_frost_nova', basePrice: 40 },
+  { key: 'book_sanctuary', basePrice: 36 },
+  { key: 'book_venom_strike', basePrice: 36 },
   { key: 'book_necromancy', basePrice: 48 },
 ];
 

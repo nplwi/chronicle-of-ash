@@ -337,10 +337,24 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => (
       ) {
         throw new Error('Invalid Chronicle of Ash save ledger JSON.');
       }
+      const { itemHotbar, skillHotbar } = resolveSkillAndItemHotbars(
+        parsed.character
+      );
       const normalized: SaveSlotData = {
         ...(parsed as SaveSlotData),
         slotId,
+        ironman: Boolean(parsed.ironman),
         updatedAt: new Date().toISOString(),
+        worldState: {
+          ...parsed.worldState,
+          dungeonState: parsed.worldState.dungeonState ?? null,
+        },
+        character: {
+          ...parsed.character,
+          hotbar: itemHotbar,
+          skillHotbar,
+          activeBuffs: parsed.character.activeBuffs ?? [],
+        },
       };
       await set(slotStorageKey(slotId), normalized);
       await getState().discoverRace(normalized.character.race, slotId);

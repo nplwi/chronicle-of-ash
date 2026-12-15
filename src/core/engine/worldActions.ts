@@ -873,6 +873,15 @@ export function sellInventoryItem(
     )
     .filter((i) => i.quantity > 0);
 
+  const stillHasTemplate = nextItems.some(
+    (i) => i.templateId === item.templateId
+  );
+  const nextHotbar = stillHasTemplate
+    ? slot.character.hotbar
+    : (slot.character.hotbar ?? []).map((entry) =>
+        entry === `item:${item.templateId}` ? null : entry
+      );
+
   const entry: ChronicleEntry = {
     id: `chronicle-${slot.slotId}-sell-${Date.now()}`,
     day: slot.worldState.day,
@@ -885,6 +894,10 @@ export function sellInventoryItem(
   return {
     ...slot,
     updatedAt: new Date().toISOString(),
+    character: {
+      ...slot.character,
+      hotbar: nextHotbar,
+    },
     inventory: {
       ...slot.inventory,
       gold: slot.inventory.gold + earned,

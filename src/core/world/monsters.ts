@@ -341,7 +341,7 @@ export const MONSTER_ARCHETYPES: Record<string, MonsterArchetype> = {
       { item: ITEM_TEMPLATES.cursed_relic, chance: 1.0 },
       { item: ITEM_TEMPLATES.ancient_core, chance: 0.65 },
       { item: ITEM_TEMPLATES.monster_core, chance: 1.0 },
-      { item: ITEM_TEMPLATES.dragonscale_armor, chance: 0.4 },
+      { item: ITEM_TEMPLATES.abyssal_armor, chance: 0.4 },
     ],
   },
 };

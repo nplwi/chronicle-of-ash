@@ -624,6 +624,11 @@ export function drawItemPixelIcon(
         book_evasion: { cover: '#2C4D75', emblem: '#CBEBFA' },
         book_stealth: { cover: '#383330', emblem: '#B53344' },
         book_iron_stomach: { cover: '#754C2E', emblem: '#96D463' },
+        book_whirlwind: { cover: '#7A5C29', emblem: '#F7BA4F' },
+        book_shadow_dash: { cover: '#2B2238', emblem: '#9E5CC9' },
+        book_frost_nova: { cover: '#233D5E', emblem: '#4FD1C5' },
+        book_sanctuary: { cover: '#3A5A40', emblem: '#FFFDF5' },
+        book_venom_strike: { cover: '#2D4732', emblem: '#96D463' },
       };
       const cfg = coverMap[tpl] ?? { cover: '#3B598A', emblem: '#D49B4B' };
       px(5, 3, 14, 18, cfg.cover);
@@ -755,6 +760,45 @@ export function drawSkillEmblemIcon(
       px(4, 6, 15, 3, '#4FD1C5');
       px(3, 11, 17, 3, '#3B6291');
       px(6, 16, 13, 3, '#CBEBFA');
+      return;
+    }
+    if (skillId === 'whirlwind_cleave') {
+      px(5, 5, 14, 3, '#B8BEC4');
+      px(16, 6, 3, 12, '#FFFDF5');
+      px(5, 16, 13, 3, '#D49B4B');
+      px(5, 7, 3, 10, '#8FB5D9');
+      px(10, 10, 4, 4, '#F7BA4F');
+      return;
+    }
+    if (skillId === 'shadow_dash') {
+      px(3, 12, 6, 4, '#4A2563');
+      px(8, 9, 6, 5, '#6E3B8A');
+      px(13, 5, 6, 7, '#9E5CC9');
+      px(15, 7, 2, 2, '#FFFDF5');
+      return;
+    }
+    if (skillId === 'frost_nova') {
+      px(10, 3, 4, 18, '#4FD1C5');
+      px(3, 10, 18, 4, '#4FD1C5');
+      px(6, 6, 12, 12, '#6EB5E5');
+      px(9, 9, 6, 6, '#FFFDF5');
+      return;
+    }
+    if (skillId === 'sanctuary_mend') {
+      px(9, 4, 6, 16, '#4B943D');
+      px(4, 9, 16, 6, '#4B943D');
+      px(10, 6, 4, 12, '#96D463');
+      px(6, 10, 12, 4, '#96D463');
+      px(11, 11, 2, 2, '#FFFDF5');
+      return;
+    }
+    if (skillId === 'venom_volley') {
+      for (let i = 0; i < 11; i++) {
+        px(4 + i, 18 - i, 2, 2, '#754C2E');
+      }
+      px(14, 4, 6, 6, '#4B943D');
+      px(16, 5, 3, 3, '#96D463');
+      px(12, 14, 2, 3, '#96D463');
       return;
     }
     px(6, 6, 12, 12, '#D49B4B');

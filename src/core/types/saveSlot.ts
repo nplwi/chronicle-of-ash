@@ -9,7 +9,8 @@ export type RaceId =
   | 'goblin'
   | 'skeleton'
   | 'minotaur'
-  | 'golem';
+  | 'golem'
+  | 'archdemon';
 
 export type WeatherType = 'clear' | 'overcast' | 'rain' | 'ashfall' | 'fog';
 

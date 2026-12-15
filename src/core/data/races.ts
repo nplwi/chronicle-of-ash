@@ -118,6 +118,19 @@ export const RACE_CATALOG: RaceDefinition[] = [
     originHint:
       'Altar Metamorphosis: Lv. 30+, Ancient Core + INT >= 20 & VIT >= 25.',
   },
+  {
+    id: 'archdemon',
+    name: 'Archdemon',
+    epigraph: 'Cinder-crowned sovereign of the abyssal rift.',
+    description:
+      'An apex abyssal fiend wreathed in obsidian horns, bat wings, and molten ember-blood. Feared by every lawful gate and merchant.',
+    traits: [
+      '+25% Melee DMG, +20% Spell Power, +8 Natural Armor & Fire Immunity',
+      'Severe lawful reputation penalty (+Infamy) & 2.0x Hunger drain',
+    ],
+    originHint:
+      'Altar Metamorphosis: Lv. 20+, Cursed Relic + Dark Necromancy + STR >= 20 & INT >= 20.',
+  },
 ];
 
 export const RACE_BY_ID: Record<RaceId, RaceDefinition> = Object.fromEntries(

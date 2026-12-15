@@ -50,7 +50,11 @@ import {
   RACE_EVOLUTIONS,
 } from '../../core/world/raceEvolution';
 import { resolveNpcProfile } from '../../core/render/npcVisualProfiles';
-import { NpcPortraitCanvas } from '../hud/PixelPreviews';
+import {
+  ItemIconCanvas,
+  NpcPortraitCanvas,
+  PlayerPortraitCanvas,
+} from '../hud/PixelPreviews';
 
 interface InteractionModalProps {
   entity: WorldEntity | null;
@@ -516,11 +520,16 @@ export function InteractionModal({
                         prop.chestItems.map((item) => (
                           <div
                             key={item.id}
-                            className="flex items-center justify-between border border-[#C8BFA8] bg-[#EAE2D3] px-2 py-1 text-xs"
+                            className="flex items-center justify-between gap-2 border border-[#C8BFA8] bg-[#EAE2D3] px-2 py-1 text-xs"
                           >
-                            <span className="truncate">
-                              {item.name} x{item.quantity}
-                            </span>
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              <div className="flex h-6 w-6 shrink-0 items-center justify-center bg-[#211812]">
+                                <ItemIconCanvas item={item} size={20} />
+                              </div>
+                              <span className="truncate">
+                                {item.name} x{item.quantity}
+                              </span>
+                            </div>
                             <button
                               type="button"
                               disabled={
@@ -753,35 +762,48 @@ export function InteractionModal({
                   return (
                     <div
                       key={rule.raceId}
-                      className="border border-[#C8BFA8] bg-[#EAE2D3]/70 p-3 text-xs"
+                      className="flex items-start gap-3 border border-[#C8BFA8] bg-[#EAE2D3]/70 p-3 text-xs"
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-display text-sm font-bold text-[#1E1B18]">
-                          {rule.name}
-                        </span>
-                        <button
-                          type="button"
-                          disabled={!check.eligible}
-                          onClick={async () => {
-                            await onUpdateSlot((s) =>
-                              performMetamorphosis(s, rule)
-                            );
-                            await onDiscoverRace(rule.raceId);
-                            onClose();
-                          }}
-                          className="border border-[#8B2635] bg-[#8B2635] px-2.5 py-1 font-display text-[11px] font-semibold text-[#F4EFE6] hover:bg-[#721E2A] disabled:opacity-40"
-                        >
-                          Transform
-                        </button>
+                      <div className="recessed-socket flex h-16 w-16 shrink-0 items-center justify-center border-2 border-[#7A5C29] bg-[#1B140E]">
+                        <PlayerPortraitCanvas
+                          race={rule.raceId}
+                          equippedTool={null}
+                          bodyArmorTier="none"
+                          hasShield={false}
+                          weaponEnchantment={null}
+                          size={64}
+                          scale={1.75}
+                        />
                       </div>
-                      <p className="mt-1 text-[11px] text-[#5C5346]">
-                        {rule.summary}
-                      </p>
-                      {!check.eligible && (
-                        <p className="mt-1 font-mono text-[10px] text-[#8B2635]">
-                          Missing: {check.reasons.join(' · ')}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-display text-sm font-bold text-[#1E1B18]">
+                            {rule.name}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={!check.eligible}
+                            onClick={async () => {
+                              await onUpdateSlot((s) =>
+                                performMetamorphosis(s, rule)
+                              );
+                              await onDiscoverRace(rule.raceId);
+                              onClose();
+                            }}
+                            className="border border-[#8B2635] bg-[#8B2635] px-2.5 py-1 font-display text-[11px] font-semibold text-[#F4EFE6] hover:bg-[#721E2A] disabled:opacity-40"
+                          >
+                            Transform
+                          </button>
+                        </div>
+                        <p className="mt-1 text-[11px] text-[#5C5346]">
+                          {rule.summary}
                         </p>
-                      )}
+                        {!check.eligible && (
+                          <p className="mt-1 font-mono text-[10px] text-[#8B2635]">
+                            Missing: {check.reasons.join(' · ')}
+                          </p>
+                        )}
+                      </div>
                     </div>
                   );
                 })}
@@ -884,22 +906,32 @@ export function InteractionModal({
                       type="button"
                       disabled={!canCraft}
                       onClick={() => onUpdateSlot((s) => craftRecipe(s, rec))}
-                      className="w-full border border-[#C8BFA8] bg-[#EAE2D3] px-3 py-2 text-left text-xs hover:border-[#A67C37] disabled:opacity-45"
+                      className="flex w-full items-center gap-2.5 border border-[#C8BFA8] bg-[#EAE2D3] px-3 py-2 text-left text-xs hover:border-[#A67C37] disabled:opacity-45"
                     >
-                      <div className="flex justify-between font-semibold text-[#1E1B18]">
-                        <span>{tpl?.name ?? rec.outputTemplateId}</span>
-                        <span className="font-mono text-[11px] text-[#5C5346]">
-                          Req Lv.{rec.minSkillLevel} &middot; -{rec.staminaCost}{' '}
-                          STA
-                        </span>
-                      </div>
-                      <div className="mt-0.5 font-mono text-[10px] text-[#5C5346]">
-                        {rec.ingredients
-                          .map(
-                            (ing) =>
-                              `${ITEM_TEMPLATES[ing.templateId]?.name ?? ing.templateId} (${countTemplate(ing.templateId)}/${ing.quantity})`
-                          )
-                          .join(' + ')}
+                      {tpl && (
+                        <div className="flex h-7 w-7 shrink-0 items-center justify-center border border-[#7A5C29] bg-[#211812]">
+                          <ItemIconCanvas
+                            item={{ ...tpl, id: `craft-${rec.id}`, quantity: 1 }}
+                            size={24}
+                          />
+                        </div>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex justify-between font-semibold text-[#1E1B18]">
+                          <span>{tpl?.name ?? rec.outputTemplateId}</span>
+                          <span className="font-mono text-[11px] text-[#5C5346]">
+                            Req Lv.{rec.minSkillLevel} &middot; -{rec.staminaCost}{' '}
+                            STA
+                          </span>
+                        </div>
+                        <div className="mt-0.5 font-mono text-[10px] text-[#5C5346]">
+                          {rec.ingredients
+                            .map(
+                              (ing) =>
+                                `${ITEM_TEMPLATES[ing.templateId]?.name ?? ing.templateId} (${countTemplate(ing.templateId)}/${ing.quantity})`
+                            )
+                            .join(' + ')}
+                        </div>
                       </div>
                     </button>
                   );
@@ -988,11 +1020,18 @@ export function InteractionModal({
                             )
                           )
                         }
-                        className="w-full border border-[#C8BFA8] bg-[#EAE2D3] px-3 py-2 text-left text-xs hover:border-[#A67C37] disabled:opacity-45"
+                        className="flex w-full items-center gap-2.5 border border-[#C8BFA8] bg-[#EAE2D3] px-3 py-2 text-left text-xs hover:border-[#A67C37] disabled:opacity-45"
                       >
-                        <div className="flex justify-between font-semibold">
-                          <span>
-                            {listing.name}{' '}
+                        <div className="flex h-7 w-7 shrink-0 items-center justify-center border border-[#7A5C29] bg-[#211812]">
+                          <ItemIconCanvas
+                            item={{ ...tpl, id: `shop-${listing.itemId}`, quantity: 1 }}
+                            size={24}
+                          />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex justify-between font-semibold">
+                            <span>
+                              {listing.name}{' '}
                             <span className="font-mono text-[10px] text-[#5C5346]">
                               (Stock: {listing.stock})
                             </span>
@@ -1001,6 +1040,7 @@ export function InteractionModal({
                         </div>
                         <div className="text-[11px] text-[#5C5346]">
                           {tpl.description}
+                        </div>
                         </div>
                       </button>
                     );

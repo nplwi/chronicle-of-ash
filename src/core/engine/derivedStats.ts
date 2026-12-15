@@ -141,6 +141,10 @@ export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
 
   if (race === 'elf') magicDamage *= 1.15;
   if (race === 'minotaur') meleeDamage *= 1.15;
+  if (race === 'archdemon') {
+    meleeDamage *= 1.25;
+    magicDamage *= 1.2;
+  }
   if (isVampireNight) {
     meleeDamage *= 1.2;
     magicDamage *= 1.2;
@@ -164,7 +168,13 @@ export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
   );
 
   const racialArmor =
-    race === 'golem' ? 14 : race === 'minotaur' ? 5 : 0;
+    race === 'golem'
+      ? 14
+      : race === 'archdemon'
+        ? 8
+        : race === 'minotaur'
+          ? 5
+          : 0;
   const defense = Math.round(
     effVit * 0.5 + armorDefense + shieldLvl * 0.5 + racialArmor + buffDef
   );
@@ -173,9 +183,15 @@ export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
     60,
     Math.round((effAgi * 0.5 + evasionLvl * 0.4) * 10) / 10
   );
-  const shopDiscountPct = Math.min(
-    40,
-    Math.round((effCha * 0.8 + haggleLvl * 0.5) * 10) / 10
+  const shopDiscountPct = Math.max(
+    -20,
+    Math.min(
+      40,
+      Math.round(
+        (effCha * 0.8 + haggleLvl * 0.5 - (race === 'archdemon' && effCha < 20 ? 15 : 0)) *
+          10
+      ) / 10
+    )
   );
 
   const strWeightThreshold = Math.round((8 + effStr * 2.5) * 10) / 10;
@@ -193,7 +209,13 @@ export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
 
   const lifestealPct = (race === 'vampire' ? 15 : 0) + enchantLifesteal;
   const hungerDrainMultiplier =
-    race === 'ogre' ? 2.5 : race === 'minotaur' ? 1.8 : 1;
+    race === 'ogre'
+      ? 2.5
+      : race === 'archdemon'
+        ? 2.0
+        : race === 'minotaur'
+          ? 1.8
+          : 1;
 
   return {
     meleeDamage: Math.round(meleeDamage),

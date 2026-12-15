@@ -80,6 +80,17 @@ export const RACE_EVOLUTIONS: RaceEvolutionRule[] = [
     catalystName: 'Ancient Core',
     summary: '+14 Armor & zero hunger; repairs HP with Monster Cores.',
   },
+  {
+    raceId: 'archdemon',
+    name: 'Archdemon',
+    minLevel: 20,
+    requiredStats: { str: 20, int: 20 },
+    requiredSkillId: 'dark_necromancy',
+    catalystTemplateId: 'cursed_relic',
+    catalystName: 'Cursed Relic',
+    summary:
+      '+25% DMG, +20% Spell Power, +8 Armor, Fire Immunity; lawful distrust & 2x hunger.',
+  },
 ];
 
 export function checkEvolutionRequirements(
@@ -157,7 +168,14 @@ export function performMetamorphosis(
   const nextRenown =
     rule.raceId === 'goblin'
       ? current.character.reputation.renown - 10
-      : current.character.reputation.renown;
+      : rule.raceId === 'archdemon'
+        ? current.character.reputation.renown - 25
+        : current.character.reputation.renown;
+
+  const nextInfamy =
+    rule.raceId === 'archdemon'
+      ? current.character.reputation.infamy + 15
+      : current.character.reputation.infamy;
 
   return {
     ...current,
@@ -174,6 +192,7 @@ export function performMetamorphosis(
       reputation: {
         ...current.character.reputation,
         renown: nextRenown,
+        infamy: nextInfamy,
       },
     },
     inventory: {

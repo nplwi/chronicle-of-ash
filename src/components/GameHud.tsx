@@ -33,6 +33,8 @@ import { RACE_BY_ID } from '../core/data/races';
 import { SKILL_BY_ID } from '../core/data/skills';
 import { computeDerivedStats } from '../core/engine/derivedStats';
 import { DUNGEON_DEFS } from '../core/engine/dungeonEngine';
+import { arrestPlayerToJail } from '../core/engine/economyEngine';
+import { setCompanionStance } from '../core/engine/sandboxEngine';
 import {
   clamp,
   formatCompactNumber,
@@ -40,7 +42,7 @@ import {
   isStarvationImmune,
   resolveSkillAndItemHotbars,
 } from '../core/engine/worldActions';
-import type { SaveSlotData, WeatherType } from '../core/types/saveSlot';
+import type { CompanionStance, SaveSlotData, WeatherType } from '../core/types/saveSlot';
 import type { WorldEntity } from '../core/world/ashfordMap';
 import type { MonsterArchetype } from '../core/world/monsters';
 import { useSlotManager } from '../store/useSlotManager';
@@ -416,32 +418,44 @@ export function GameHud({ slot }: GameHudProps) {
         }
         worldHour={worldState.hour}
         weather={worldState.weather}
-        hostileGuards={character.reputation.infamy >= 10}
+        hostileGuards={
+          character.reputation.infamy >= 10 ||
+          (character.reputation.wantedHeat ?? 0) >= 15 ||
+          Boolean(character.reputation.outlawStatus)
+        }
         agiStat={character.stats.agi}
         dungeonState={worldState.dungeonState}
+        jailCellLocked={Boolean(worldState.jailState?.cellLocked)}
         isModalOpen={Boolean(activeEntity) || Boolean(drawerTab) || mapOpen}
         onCombatStateChange={setInCombat}
         onSkillCooldownsChange={setSkillCooldowns}
         onSneakChange={setIsSneaking}
-        onSentToJail={() => {
+        onAssaultTownNpc={(npcName) => {
           void updateSlot((s) => ({
             ...s,
-            worldState: {
-              ...s.worldState,
-              currentLocationId: 'town_jail',
+            character: {
+              ...s.character,
+              reputation: {
+                ...s.character.reputation,
+                infamy: s.character.reputation.infamy + 8,
+                wantedHeat: (s.character.reputation.wantedHeat ?? 0) + 25,
+              },
             },
             chronicles: [
               {
-                id: `chronicle-${s.slotId}-jailed-${Date.now()}`,
+                id: `chronicle-${s.slotId}-assault-${Date.now()}`,
                 day: s.worldState.day,
                 hour: s.worldState.hour,
-                locationId: 'town_jail',
+                locationId: s.worldState.currentLocationId,
                 category: 'milestone' as const,
-                text: 'Apprehended by Town Guards and thrown into Ashford Town Jail!',
+                text: `Assaulted ${npcName} in town! Guards are now hostile (+25 Wanted).`,
               },
               ...s.chronicles,
             ].slice(0, 100),
           }));
+        }}
+        onSentToJail={() => {
+          void updateSlot((s) => arrestPlayerToJail(s));
         }}
         onSkirmishAssist={() => {
           sfxEngine.playCoin();
@@ -626,8 +640,22 @@ export function GameHud({ slot }: GameHudProps) {
               derivedStats.isVampireDaylight ||
               derivedStats.isVampireNight ||
               isSneaking ||
+              (character.reputation.wantedHeat ?? 0) >= 15 ||
+              character.reputation.infamy >= 10 ||
+              character.reputation.outlawStatus ||
               (character.activeBuffs?.length ?? 0) > 0) && (
               <div className="mt-2 flex flex-wrap gap-1">
+                {((character.reputation.wantedHeat ?? 0) >= 15 ||
+                  character.reputation.infamy >= 10) && (
+                  <span className="border border-[#8B2635] bg-[#8B2635] px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-[#F4EFE6]">
+                    Wanted
+                  </span>
+                )}
+                {character.reputation.outlawStatus && (
+                  <span className="border border-[#A67C37] bg-[#1E1B18] px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-[#C99E4C]">
+                    Outlaw
+                  </span>
+                )}
                 {isSneaking && (
                   <span className="border border-[#3A5A40] bg-[#3A5A40] px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-[#F4EFE6]">
                     Sneaking
@@ -672,7 +700,7 @@ export function GameHud({ slot }: GameHudProps) {
       {(slot.companions?.length ?? 0) > 0 && (
         <aside
           aria-label="Hired Companions"
-          className="pointer-events-auto fixed top-1/2 left-3 z-20 w-44 -translate-y-1/2 space-y-1.5 border border-[#7A5C29]/60 bg-[#1E1915]/65 p-1.5 backdrop-blur-[1px]"
+          className="pointer-events-auto fixed top-1/2 left-3 z-20 w-48 -translate-y-1/2 space-y-2 border border-[#7A5C29]/60 bg-[#1E1915]/70 p-2 backdrop-blur-[1px]"
         >
           {(slot.companions ?? []).map((comp) => {
             const compProf = resolveNpcProfile(comp.name);
@@ -680,22 +708,57 @@ export function GameHud({ slot }: GameHudProps) {
               0,
               Math.min(100, (comp.hp / comp.maxHp) * 100)
             );
+            const stance: CompanionStance = comp.stance ?? 'follow';
+            const bond = comp.bond ?? 10;
             return (
-              <div key={comp.id} className="flex items-center gap-2">
-                {compProf && <NpcPortraitCanvas profile={compProf} size={26} />}
-                <div className="min-w-0 flex-1">
-                  <div className="flex justify-between text-[10px] font-semibold text-[#F4EFE6]">
-                    <span className="truncate">{comp.name.split(' ')[0]}</span>
-                    <span className="font-mono text-[9px] text-[#C8BFA8]">
-                      {comp.hp}/{comp.maxHp}
-                    </span>
+              <div key={comp.id} className="space-y-1">
+                <div className="flex items-center gap-2">
+                  {compProf && <NpcPortraitCanvas profile={compProf} size={26} />}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex justify-between text-[10px] font-semibold text-[#F4EFE6]">
+                      <span className="truncate">{comp.name.split(' ')[0]}</span>
+                      <span className="font-mono text-[9px] text-[#C99E4C]">
+                        ♥{bond}
+                      </span>
+                    </div>
+                    <div className="flex justify-between font-mono text-[9px] text-[#C8BFA8]">
+                      <span>{comp.role.slice(0, 6).toUpperCase()}</span>
+                      <span>
+                        {comp.hp}/{comp.maxHp}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 h-1 w-full bg-[#140F0C]">
+                      <div
+                        className="h-full bg-[#4A7352]"
+                        style={{ width: `${hpPct}%` }}
+                      />
+                    </div>
                   </div>
-                  <div className="mt-0.5 h-1 w-full bg-[#140F0C]">
-                    <div
-                      className="h-full bg-[#4A7352]"
-                      style={{ width: `${hpPct}%` }}
-                    />
-                  </div>
+                </div>
+                <div className="grid grid-cols-3 gap-0.5">
+                  {(['follow', 'hold', 'retreat'] as CompanionStance[]).map(
+                    (mode) => {
+                      const active = stance === mode;
+                      return (
+                        <button
+                          key={mode}
+                          type="button"
+                          onClick={() =>
+                            void updateSlot((s) =>
+                              setCompanionStance(s, comp.id, mode)
+                            )
+                          }
+                          className={`border px-1 py-0.5 font-mono text-[8px] font-bold uppercase transition-colors ${
+                            active
+                              ? 'border-[#C99E4C] bg-[#A67C37] text-[#1E1B18]'
+                              : 'border-[#5C5346]/60 bg-[#140F0C]/70 text-[#C8BFA8] hover:border-[#A67C37]'
+                          }`}
+                        >
+                          {mode}
+                        </button>
+                      );
+                    }
+                  )}
                 </div>
               </div>
             );

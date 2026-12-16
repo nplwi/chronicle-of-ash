@@ -500,6 +500,24 @@ export function drawWorldProp(
     ctx.fillRect(cx - 10, cy - 6, 20, 14);
     ctx.fillStyle = '#6B655E';
     ctx.fillRect(cx - 9, cy - 5, 18, 12);
+  } else if (entity.kind === 'jail_cot') {
+    ctx.fillStyle = '#241C18';
+    ctx.fillRect(cx - 12, cy - 6, 24, 14);
+    ctx.fillStyle = '#754C2E';
+    ctx.fillRect(cx - 11, cy - 5, 22, 12);
+    ctx.fillStyle = '#D49B4B';
+    ctx.fillRect(cx - 9, cy - 4, 18, 9);
+    ctx.fillStyle = '#EFE6D5';
+    ctx.fillRect(cx - 8, cy - 3, 5, 6);
+  } else if (entity.kind === 'jail_door') {
+    ctx.fillStyle = '#241C18';
+    ctx.fillRect(cx - 11, cy - 10, 22, 18);
+    ctx.fillStyle = '#6B727D';
+    for (let bx = -8; bx <= 6; bx += 5) {
+      ctx.fillRect(cx + bx, cy - 9, 2, 16);
+    }
+    ctx.fillStyle = '#D49B4B';
+    ctx.fillRect(cx + 4, cy - 2, 4, 4);
   } else if (entity.kind === 'sewer_grate') {
     ctx.fillStyle = '#241C18';
     ctx.fillRect(cx - 11, cy - 7, 22, 14);

@@ -940,9 +940,14 @@ export function applyCombatVictory(
 
   const dropsText =
     dropNames.length > 0 ? ` Looted: ${dropNames.join(', ')}.` : '';
+  const bondGain = payload.isBoss ? 6 : 2;
   const updated = applyWorldOutcome(
     {
       ...current,
+      companions: (current.companions ?? []).map((c) => ({
+        ...c,
+        bond: Math.min(100, (c.bond ?? 10) + bondGain),
+      })),
       character: {
         ...current.character,
         monsterKills: (current.character.monsterKills ?? 0) + 1,

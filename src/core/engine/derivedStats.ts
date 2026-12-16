@@ -26,6 +26,7 @@ export interface DerivedStats {
   hasShield: boolean;
   bodyArmorTier: BodyArmorTier;
   staminaRegenBonus: number;
+  companionMpRegenMult: number;
 }
 
 export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
@@ -129,6 +130,20 @@ export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
     0
   );
 
+  const companions = slot.companions ?? [];
+  const hasBramAura = companions.some(
+    (c) => c.role === 'shieldbearer' && (c.bond ?? 10) >= 50
+  );
+  const hasLyraAura = companions.some(
+    (c) => c.role === 'archer' && (c.bond ?? 10) >= 50
+  );
+  const hasSeraAura = companions.some(
+    (c) => c.role === 'mage' && (c.bond ?? 10) >= 50
+  );
+  const hasThrainAura = companions.some(
+    (c) => c.role === 'berserker' && (c.bond ?? 10) >= 50
+  );
+
   const weaponEfficiency = 1 + Math.floor(smithLvl / 10) * 0.1;
   let meleeDamage =
     3 +
@@ -137,6 +152,7 @@ export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
     swordLvl * 1.5 +
     enchantDmgBonus +
     buffDmg;
+  if (hasThrainAura) meleeDamage *= 1.15;
   let magicDamage = 6 + effInt * 2.0 + gearMagicDmg;
 
   if (race === 'elf') magicDamage *= 1.15;
@@ -162,6 +178,7 @@ export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
         swordLvl * 0.3 +
         gearCritPct +
         buffCrit +
+        (hasLyraAura ? 10 : 0) +
         (race === 'goblin' ? 8 : 0)) *
         10
     ) / 10
@@ -175,9 +192,10 @@ export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
         : race === 'minotaur'
           ? 5
           : 0;
-  const defense = Math.round(
+  let defense = Math.round(
     effVit * 0.5 + armorDefense + shieldLvl * 0.5 + racialArmor + buffDef
   );
+  if (hasBramAura) defense = Math.round(defense * 1.1);
 
   const dodgeChancePct = Math.min(
     60,
@@ -197,7 +215,10 @@ export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
   const strWeightThreshold = Math.round((8 + effStr * 2.5) * 10) / 10;
   const isOverburdened = equippedWeight > strWeightThreshold;
 
-  let moveSpeedMultiplier = (isOverburdened ? 0.62 : 1) * (1 + gearSpeedPct / 100);
+  let moveSpeedMultiplier =
+    (isOverburdened ? 0.62 : 1) *
+    (1 + gearSpeedPct / 100) *
+    (hasLyraAura ? 1.1 : 1);
   if (race === 'dwarf') moveSpeedMultiplier *= 0.88;
   if (isVampireNight) moveSpeedMultiplier *= 1.15;
 
@@ -241,5 +262,6 @@ export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
     hasShield,
     bodyArmorTier,
     staminaRegenBonus,
+    companionMpRegenMult: hasSeraAura ? 1.15 : 1,
   };
 }

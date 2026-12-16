@@ -72,7 +72,10 @@ export type EntityKind =
   | 'dungeon_chest'
   | 'dungeon_exit'
   | 'fishing_spot'
-  | 'town_hall';
+  | 'town_hall'
+  | 'jail_cot'
+  | 'jail_door'
+  | 'companion';
 
 export interface WorldEntity {
   id: string;

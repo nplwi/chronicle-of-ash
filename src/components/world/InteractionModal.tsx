@@ -13,9 +13,13 @@ import {
 } from '../../core/engine/craftingEngine';
 import {
   buyFromCityMarket,
+  clearOutlawBounty,
   ensureCityMarket,
+  getLawfulRaceMarkupPct,
+  isPlayerDisguised,
   sellToCityMarket,
   SETTLEMENTS,
+  stealFromMerchant,
   travelToSettlement,
 } from '../../core/engine/economyEngine';
 import {
@@ -28,6 +32,7 @@ import {
   dismissCompanion,
   ensureBounties,
   getPropertyState,
+  giftToCompanion,
   HIREABLE_COMPANIONS,
   hireCompanion,
   listOnPlayerStall,
@@ -101,6 +106,8 @@ export function InteractionModal({
   const [stallPriceInput, setStallPriceInput] = useState<number>(15);
   const [benchTab, setBenchTab] = useState<'craft' | 'enchant'>('craft');
   const [crimeResult, setCrimeResult] = useState<string | null>(null);
+  const [jailFeedback, setJailFeedback] = useState<string | null>(null);
+  const [companionFeedback, setCompanionFeedback] = useState<string | null>(null);
   const [isFishingCasting, setIsFishingCasting] = useState(false);
   const [fishingCursor, setFishingCursor] = useState(50);
   const [fishingResult, setFishingResult] = useState<string | null>(null);
@@ -130,9 +137,16 @@ export function InteractionModal({
   const stamina = character.vitals.stamina;
   const currentWeight = getInventoryWeight(inventory.items);
   const currentCityId = worldState.currentLocationId;
+  const raceMarkupPct = getLawfulRaceMarkupPct(slot, currentCityId);
+  const disguised = isPlayerDisguised(slot);
 
   const discounted = (base: number) =>
-    Math.max(1, Math.round(base * (1 - shopDiscountPct / 100)));
+    Math.max(
+      1,
+      Math.round(
+        base * (1 - shopDiscountPct / 100) * (1 + raceMarkupPct / 100)
+      )
+    );
 
   const runAndClose = async (input: WorldOutcomeInput) => {
     await onApplyOutcome(input);
@@ -366,15 +380,184 @@ export function InteractionModal({
             </div>
           )}
 
+          {entity.kind === 'jail_cot' && (
+            <div className="space-y-3">
+              {(() => {
+                const sentence = Math.max(
+                  12,
+                  Math.min(48, worldState.jailState?.sentenceHours ?? 18)
+                );
+                const cellLocked = worldState.jailState?.cellLocked ?? true;
+                return (
+                  <>
+                    <p className="text-xs text-[#5C5346]">
+                      {cellLocked
+                        ? `A damp straw cot. Serving your ${sentence}-hour sentence clears your local Wanted status and unlocks your cell door.`
+                        : 'Your sentence is served and your cell door is unlocked. Speak to the Warden or head out.'}
+                    </p>
+                    {cellLocked && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await onApplyOutcome({
+                            hoursCost: sentence,
+                            staminaDelta: 40,
+                            hpDelta: 20,
+                            hungerDelta: -Math.min(35, Math.round(sentence * 0.8)),
+                            category: 'travel',
+                            chronicleText: `Served ${sentence} hours in Ashford Town Jail and cleared local charges.`,
+                          });
+                          await onUpdateSlot((s) => ({
+                            ...s,
+                            worldState: {
+                              ...s.worldState,
+                              jailState: {
+                                cellLocked: false,
+                                sentenceHours: 0,
+                                bailGold: 0,
+                              },
+                            },
+                            character: {
+                              ...s.character,
+                              reputation: {
+                                ...s.character.reputation,
+                                wantedHeat: 0,
+                                outlawStatus: false,
+                                infamy: 0,
+                              },
+                            },
+                          }));
+                          onClose();
+                        }}
+                        className="w-full border border-[#3A5A40] bg-[#3A5A40] px-4 py-2 text-xs font-semibold uppercase tracking-wider text-[#F4EFE6] hover:bg-[#2F4A34]"
+                      >
+                        Serve Full Sentence ({sentence}h)
+                      </button>
+                    )}
+                  </>
+                );
+              })()}
+            </div>
+          )}
+
+          {entity.kind === 'jail_door' && (
+            <div className="space-y-3">
+              {(() => {
+                const cellLocked = worldState.jailState?.cellLocked ?? true;
+                const stealthLv = character.skills?.stealth?.level ?? 0;
+                const pickScore = character.stats.dex + stealthLv * 2;
+                const dc = 14 + Math.min(20, Math.floor((character.reputation.wantedHeat ?? 0) / 4));
+                const chancePct = Math.max(15, Math.min(90, 40 + (pickScore - dc) * 4));
+                return (
+                  <>
+                    <p className="text-xs text-[#5C5346]">
+                      {cellLocked
+                        ? `Heavy iron bars lock your cell. You can try picking the lock (DEX + Stealth: ${chancePct}% chance) to slip out toward the sewer grate, though escaping leaves you branded an Outlaw.`
+                        : 'The cell door stands unlocked! You may walk out freely or slip into the sewers.'}
+                    </p>
+                    {jailFeedback && (
+                      <div className="border border-[#8B2635] bg-[#8B2635]/10 px-3 py-2 text-xs text-[#8B2635]">
+                        {jailFeedback}
+                      </div>
+                    )}
+                    {cellLocked && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const success = Math.random() * 100 < chancePct;
+                          if (success) {
+                            sfxEngine.playCoin();
+                            await onUpdateSlot((s) => ({
+                              ...s,
+                              worldState: {
+                                ...s.worldState,
+                                jailState: {
+                                  cellLocked: false,
+                                  sentenceHours: s.worldState.jailState?.sentenceHours ?? 18,
+                                  bailGold: s.worldState.jailState?.bailGold ?? 40,
+                                },
+                              },
+                              character: {
+                                ...s.character,
+                                reputation: {
+                                  ...s.character.reputation,
+                                  outlawStatus: true,
+                                  wantedHeat: Math.max(25, s.character.reputation.wantedHeat ?? 0),
+                                },
+                              },
+                              chronicles: [
+                                {
+                                  id: `chronicle-${s.slotId}-lockpick-${Date.now()}`,
+                                  day: s.worldState.day,
+                                  hour: s.worldState.hour,
+                                  locationId: 'town_jail',
+                                  category: 'milestone' as const,
+                                  text: 'Picked the iron cell lock! Slip past the Warden to the sewer grate (Outlaw status).',
+                                },
+                                ...s.chronicles,
+                              ].slice(0, 100),
+                            }));
+                            setJailFeedback('Click! The lock gives way quietly. Slip to the sewer grate!');
+                          } else {
+                            await onUpdateSlot((s) => ({
+                              ...s,
+                              worldState: {
+                                ...s.worldState,
+                                jailState: {
+                                  cellLocked: true,
+                                  sentenceHours: Math.min(48, (s.worldState.jailState?.sentenceHours ?? 18) + 12),
+                                  bailGold: (s.worldState.jailState?.bailGold ?? 40) + 25,
+                                },
+                              },
+                              character: {
+                                ...s.character,
+                                reputation: {
+                                  ...s.character.reputation,
+                                  infamy: s.character.reputation.infamy + 4,
+                                  wantedHeat: (s.character.reputation.wantedHeat ?? 0) + 10,
+                                },
+                              },
+                              chronicles: [
+                                {
+                                  id: `chronicle-${s.slotId}-lockfail-${Date.now()}`,
+                                  day: s.worldState.day,
+                                  hour: s.worldState.hour,
+                                  locationId: 'town_jail',
+                                  category: 'milestone' as const,
+                                  text: 'Caught tampering with the cell lock! Sentence extended by 12h (+25g bail).',
+                                },
+                                ...s.chronicles,
+                              ].slice(0, 100),
+                            }));
+                            setJailFeedback('Snap! The guard heard your pick. Sentence +12h and bail +25g!');
+                          }
+                        }}
+                        className="w-full border border-[#A67C37] bg-[#1E1B18] px-4 py-2 text-xs font-semibold uppercase tracking-wider text-[#F4EFE6] hover:bg-[#3A2F28]"
+                      >
+                        Pick Cell Lock ({chancePct}% Success)
+                      </button>
+                    )}
+                  </>
+                );
+              })()}
+            </div>
+          )}
+
           {entity.kind === 'jail_warden' && (
             <div className="space-y-3">
               {(() => {
-                const bail = 30 + character.reputation.infamy * 2;
+                const rawBail =
+                  worldState.jailState?.bailGold ??
+                  30 + character.reputation.infamy * 2 + (character.reputation.wantedHeat ?? 0);
+                const bail = Math.max(
+                  10,
+                  Math.round(rawBail * (1 - Math.min(40, shopDiscountPct) / 100))
+                );
                 return (
                   <>
                     <p className="text-xs text-[#5C5346]">
                       &ldquo;Pay {bail}g bail and we&apos;ll wipe your slate
-                      clean. Otherwise, get back to breaking rocks.&rdquo;
+                      clean. Otherwise, serve your sentence or break rocks.&rdquo;
                     </p>
                     <button
                       type="button"
@@ -386,12 +569,15 @@ export function InteractionModal({
                           worldState: {
                             ...s.worldState,
                             currentLocationId: 'ashford_outskirts',
+                            jailState: null,
                           },
                           character: {
                             ...s.character,
                             reputation: {
                               ...s.character.reputation,
                               infamy: 0,
+                              wantedHeat: 0,
+                              outlawStatus: false,
                             },
                           },
                           inventory: {
@@ -426,8 +612,8 @@ export function InteractionModal({
             <div className="space-y-3">
               <p className="text-xs text-[#5C5346]">
                 The rusted iron bars are loose enough to pry open into the
-                Ashford Sewers. Guards will remain hostile if your Infamy stays
-                high!
+                Ashford Sewers. Escaping brands you an Outlaw until cleared in
+                Shadowport or via bail!
               </p>
               <button
                 type="button"
@@ -437,12 +623,15 @@ export function InteractionModal({
                     worldState: {
                       ...s.worldState,
                       currentLocationId: 'ashford_sewers',
+                      jailState: null,
                     },
                     character: {
                       ...s.character,
                       reputation: {
                         ...s.character.reputation,
                         infamy: s.character.reputation.infamy + 5,
+                        wantedHeat: Math.max(25, (s.character.reputation.wantedHeat ?? 0) + 10),
+                        outlawStatus: true,
                       },
                     },
                     chronicles: [
@@ -982,6 +1171,44 @@ export function InteractionModal({
                   and 19:00 (Shadowport stays open 24/7).
                 </div>
               )}
+              {raceMarkupPct > 0 && (
+                <div className="border border-[#8B2635] bg-[#8B2635]/10 p-2 text-xs text-[#8B2635]">
+                  <strong>Lawful Prejudice (+{raceMarkupPct}% prices):</strong>{' '}
+                  Merchants here distrust your race. Wear a face-concealing hood or helm to disguise yourself!
+                </div>
+              )}
+              {disguised && raceMarkupPct === 0 && (character.race === 'goblin' || character.race === 'skeleton' || character.race === 'archdemon' || character.race === 'vampire') && (
+                <div className="border border-[#3A5A40] bg-[#3A5A40]/10 p-2 text-xs text-[#3A5A40]">
+                  <strong>Disguise Active:</strong> Your headgear conceals your features from lawful merchants.
+                </div>
+              )}
+              {crimeResult && (
+                <div className="border border-[#8B2635] bg-[#EAE2D3] p-2 text-xs font-semibold text-[#1E1B18]">
+                  {crimeResult}
+                </div>
+              )}
+              {currentCityId === 'shadowport' &&
+                ((character.reputation.wantedHeat ?? 0) > 0 ||
+                  character.reputation.outlawStatus ||
+                  character.reputation.infamy > 0) && (
+                  <div className="flex items-center justify-between border border-[#A67C37] bg-[#1E1B18] p-2.5 text-xs text-[#F4EFE6]">
+                    <span>
+                      Broker Service: Erase Wanted &amp; Outlaw Bounty (80g)
+                    </span>
+                    <button
+                      type="button"
+                      disabled={inventory.gold < 80}
+                      onClick={() => {
+                        sfxEngine.playCoin();
+                        onUpdateSlot((s) => clearOutlawBounty(s, 80));
+                        setCrimeResult('Shadowport Broker forged clean papers for you (-80g).');
+                      }}
+                      className="border border-[#A67C37] bg-[#A67C37] px-2.5 py-1 text-[11px] font-semibold text-[#1E1B18] disabled:opacity-45"
+                    >
+                      Clear Bounty (80g)
+                    </button>
+                  </div>
+                )}
               <div className="flex items-center justify-between border-b border-[#C8BFA8] pb-2 text-xs">
                 <span className="text-[#5C5346]">
                   Discount:{' '}
@@ -1007,25 +1234,9 @@ export function InteractionModal({
                     const tooHeavy =
                       currentWeight + tpl.weight > inventory.maxWeight;
                     return (
-                      <button
+                      <div
                         key={listing.itemId}
-                        type="button"
-                        disabled={
-                          listing.stock <= 0 ||
-                          inventory.gold < price ||
-                          tooHeavy
-                        }
-                        onClick={() =>
-                          onUpdateSlot((s) =>
-                            buyFromCityMarket(
-                              s,
-                              currentCityId,
-                              listing.itemId,
-                              shopDiscountPct
-                            )
-                          )
-                        }
-                        className="flex w-full items-center gap-2.5 border border-[#C8BFA8] bg-[#EAE2D3] px-3 py-2 text-left text-xs hover:border-[#A67C37] disabled:opacity-45"
+                        className="flex w-full items-center gap-2 border border-[#C8BFA8] bg-[#EAE2D3] px-2.5 py-1.5 text-xs"
                       >
                         <div className="flex h-7 w-7 shrink-0 items-center justify-center border border-[#7A5C29] bg-[#211812]">
                           <ItemIconCanvas
@@ -1037,17 +1248,60 @@ export function InteractionModal({
                           <div className="flex justify-between font-semibold">
                             <span>
                               {listing.name}{' '}
-                            <span className="font-mono text-[10px] text-[#5C5346]">
-                              (Stock: {listing.stock})
+                              <span className="font-mono text-[10px] text-[#5C5346]">
+                                (Stock: {listing.stock})
+                              </span>
                             </span>
-                          </span>
-                          <span className="font-mono">{price}g</span>
+                            <span className="font-mono">{price}g</span>
+                          </div>
+                          <div className="truncate text-[11px] text-[#5C5346]">
+                            {tpl.description}
+                          </div>
                         </div>
-                        <div className="text-[11px] text-[#5C5346]">
-                          {tpl.description}
-                        </div>
-                        </div>
-                      </button>
+                        <button
+                          type="button"
+                          disabled={
+                            listing.stock <= 0 ||
+                            inventory.gold < price ||
+                            tooHeavy
+                          }
+                          onClick={() =>
+                            onUpdateSlot((s) =>
+                              buyFromCityMarket(
+                                s,
+                                currentCityId,
+                                listing.itemId,
+                                shopDiscountPct
+                              )
+                            )
+                          }
+                          className="shrink-0 border border-[#3A5A40] bg-[#3A5A40] px-2 py-1 text-[10px] font-semibold text-[#F4EFE6] hover:bg-[#2F4A34] disabled:opacity-40"
+                        >
+                          Buy
+                        </button>
+                        <button
+                          type="button"
+                          disabled={listing.stock <= 0 || tooHeavy}
+                          onClick={() => {
+                            let msg = '';
+                            onUpdateSlot((s) => {
+                              const res = stealFromMerchant(
+                                s,
+                                currentCityId,
+                                listing.itemId
+                              );
+                              msg = res.message;
+                              if (res.success) sfxEngine.playCoin();
+                              return res.slot;
+                            });
+                            setCrimeResult(msg);
+                          }}
+                          title="Attempt to pilfer (DEX + Stealth)"
+                          className="shrink-0 border border-[#8B2635] bg-[#1E1B18] px-2 py-1 text-[10px] font-semibold text-[#F4EFE6] hover:bg-[#8B2635] disabled:opacity-40"
+                        >
+                          Steal
+                        </button>
+                      </div>
                     );
                   })}
                 </div>
@@ -2091,6 +2345,152 @@ export function InteractionModal({
               )}
             </div>
           )}
+
+          {entity.kind === 'companion' && (() => {
+            const comp = activeCompanions.find(
+              (c) => c.id === entity.id || c.name === entity.name
+            );
+            if (!comp) {
+              return (
+                <p className="text-xs italic text-[#5C5346]">
+                  This companion is no longer in your party.
+                </p>
+              );
+            }
+            const bond = comp.bond ?? 10;
+            const bondTier =
+              bond >= 80
+                ? 'Soulbound Legend (0g upkeep)'
+                : bond >= 50
+                  ? 'Sworn Comrade (-30% upkeep + Aura)'
+                  : bond >= 25
+                    ? 'Trusted Ally (+10% HP/DMG)'
+                    : 'Hired Hand';
+            const hpPct = character.vitals.hp / Math.max(1, character.vitals.maxHp);
+            const isDarkRace =
+              character.race === 'vampire' ||
+              character.race === 'skeleton' ||
+              character.race === 'archdemon' ||
+              character.race === 'ogre' ||
+              character.race === 'minotaur';
+
+            let dialogueLine = `"Keep your wits sharp out here, ${character.name}. I have your back."`;
+            if (currentCityId === 'town_jail') {
+              dialogueLine =
+                bond >= 50
+                  ? `"They locked you up, not me. Say the word and I'll be waiting outside the sewer grate."`
+                  : `"Next time, don't get caught. Guards don't share their porridge."`;
+            } else if (hpPct < 0.35) {
+              dialogueLine = `"You're bleeding badly! Fall back and tend your wounds—I'll hold them off!"`;
+            } else if (worldState.activeEvent?.kind === 'blood_moon') {
+              dialogueLine = `"That crimson moon makes my skin crawl... stay close until dawn."`;
+            } else if (worldState.weather === 'ashfall') {
+              dialogueLine = `"Ash in the wind again. Keep your blade oiled and your cloak tight."`;
+            } else if (isDarkRace) {
+              dialogueLine =
+                bond >= 35
+                  ? `"Monster or mortal, you've earned my shield ten times over. I ride with you to the end."`
+                  : `"I'll honor our coin, though your ${character.race} visage still unsettles me..."`;
+            } else if (currentCityId === 'ashford_outskirts' || currentCityId === 'ironhold' || currentCityId === 'sylvanreach') {
+              dialogueLine =
+                bond >= 50
+                  ? `"A quiet hearth and good company. Almost makes a sellsword forget the road."`
+                  : `"Ready to move out whenever you finish your errands."`;
+            }
+
+            const compProfileId =
+              comp.role === 'shieldbearer'
+                ? 'hire_bram'
+                : comp.role === 'archer'
+                  ? 'hire_lyra'
+                  : comp.role === 'mage'
+                    ? 'hire_sera'
+                    : 'hire_thrain';
+            const compProfile = resolveNpcProfile(compProfileId);
+
+            return (
+              <div className="space-y-3">
+                <div className="flex items-center gap-3 border border-[#C8BFA8] bg-[#EAE2D3] p-3">
+                  {compProfile && <NpcPortraitCanvas profile={compProfile} size={56} />}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between">
+                      <span className="font-display text-sm font-bold text-[#1E1B18]">
+                        {comp.name}
+                      </span>
+                      <span className="font-mono text-xs font-bold text-[#8B2635]">
+                        Bond {bond}/100
+                      </span>
+                    </div>
+                    <div className="text-[11px] font-semibold text-[#3A5A40]">
+                      {bondTier}
+                    </div>
+                    <div className="mt-1.5 h-2 w-full overflow-hidden border border-[#7A5C29] bg-[#211812]">
+                      <div
+                        className="h-full bg-[#A67C37] transition-all"
+                        style={{ width: `${bond}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="border-l-2 border-[#A67C37] bg-[#EAE2D3]/70 px-3 py-2 text-xs italic text-[#1E1B18]">
+                  {dialogueLine}
+                </div>
+
+                {companionFeedback && (
+                  <div className="border border-[#3A5A40] bg-[#3A5A40]/10 px-3 py-1.5 text-xs font-semibold text-[#3A5A40]">
+                    {companionFeedback}
+                  </div>
+                )}
+
+                <div>
+                  <h4 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#5C5346]">
+                    Offer a Gift (Raises Bond)
+                  </h4>
+                  {inventory.items.length === 0 ? (
+                    <p className="text-xs italic text-[#5C5346]">
+                      Your pack is empty.
+                    </p>
+                  ) : (
+                    <div className="max-h-[160px] space-y-1 overflow-y-auto pr-1">
+                      {inventory.items.map((item) => (
+                        <div
+                          key={item.id}
+                          className="flex items-center justify-between border border-[#C8BFA8] bg-[#EAE2D3]/70 px-2.5 py-1.5 text-xs"
+                        >
+                          <div className="flex items-center gap-2">
+                            <ItemIconCanvas item={item} size={20} />
+                            <span>
+                              {item.name}{' '}
+                              <span className="font-mono text-[10px] text-[#5C5346]">
+                                x{item.quantity}
+                              </span>
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              let msg = '';
+                              onUpdateSlot((s) => {
+                                const res = giftToCompanion(s, comp.id, item.id);
+                                msg = res.message;
+                                if (res.bondDelta > 0) sfxEngine.playCoin();
+                                return res.slot;
+                              });
+                              setCompanionFeedback(msg);
+                            }}
+                            className="border border-[#A67C37] bg-[#1E1B18] px-2.5 py-1 text-[10px] font-semibold text-[#F4EFE6] hover:bg-[#A67C37] hover:text-[#1E1B18]"
+                          >
+                            Gift
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
         </div>
       </div>
     </div>

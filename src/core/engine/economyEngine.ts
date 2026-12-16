@@ -381,6 +381,189 @@ export function sellToCityMarket(
   };
 }
 
+export const DISGUISE_HEADGEAR_IDS = new Set([
+  'cloth_hood',
+  'boiled_leather_cap',
+  'iron_nasal_helm',
+  'dwarven_full_helm',
+  'demonbone_visage',
+]);
+
+export function isPlayerDisguised(slot: SaveSlotData): boolean {
+  const headId = slot.inventory.equipped.head;
+  if (!headId) return false;
+  const item = slot.inventory.items.find((i) => i.id === headId);
+  return Boolean(item && DISGUISE_HEADGEAR_IDS.has(item.templateId));
+}
+
+export function getLawfulRaceMarkupPct(
+  slot: SaveSlotData,
+  cityId: string
+): number {
+  const settlement = SETTLEMENTS[cityId];
+  if (!settlement?.lawful || isPlayerDisguised(slot)) return 0;
+  const { race } = slot.character;
+  const hour = slot.worldState.hour;
+  if (race === 'archdemon') return 45;
+  if (race === 'skeleton') return 35;
+  if (race === 'vampire' && hour >= 6 && hour < 18) return 25;
+  if (race === 'goblin') return 20;
+  return 0;
+}
+
+export function stealFromMerchant(
+  slot: SaveSlotData,
+  cityId: string,
+  itemId: string
+): { slot: SaveSlotData; success: boolean; message: string } {
+  const tpl = ITEM_TEMPLATES[itemId];
+  if (!tpl) return { slot, success: false, message: 'Item not found.' };
+
+  const dex = slot.character.stats.dex;
+  const stealthLvl = slot.character.skills.stealth?.level ?? 0;
+  const disguised = isPlayerDisguised(slot);
+  const chance = Math.min(
+    88,
+    22 + dex * 2.2 + stealthLvl * 4.5 + (disguised ? 10 : 0)
+  );
+  const success = Math.random() * 100 < chance;
+
+  if (success) {
+    const next = applyWorldOutcome(slot, {
+      hoursCost: 1,
+      xpDelta: 18,
+      skillGrant: { id: 'stealth', name: 'Stealth', xp: 15 },
+      category: 'labor',
+      chronicleText: `Quietly pilfered 1x ${tpl.name} from the ${SETTLEMENTS[cityId]?.name ?? cityId} stall.`,
+      addItem: { ...tpl, quantity: 1, stolen: true },
+    });
+    return {
+      slot: next,
+      success: true,
+      message: `Stole 1x ${tpl.name} unseen! (${Math.round(chance)}% odds)`,
+    };
+  }
+
+  const prevHeat = slot.character.reputation.wantedHeat ?? 0;
+  const prevCityRep = slot.character.reputation.factions[cityId] ?? 0;
+  const failed = applyWorldOutcome(slot, {
+    hoursCost: 1,
+    category: 'combat',
+    chronicleText: `Caught stealing ${tpl.name} in ${SETTLEMENTS[cityId]?.name ?? cityId}! Town Guards alerted!`,
+  });
+  return {
+    slot: {
+      ...failed,
+      character: {
+        ...failed.character,
+        reputation: {
+          ...failed.character.reputation,
+          infamy: failed.character.reputation.infamy + 10,
+          wantedHeat: prevHeat + 25,
+          factions: {
+            ...failed.character.reputation.factions,
+            [cityId]: prevCityRep - 15,
+          },
+        },
+      },
+    },
+    success: false,
+    message: `Caught red-handed! Guards are pursuing you (+25 Wanted Heat)!`,
+  };
+}
+
+export function arrestPlayerToJail(slot: SaveSlotData): SaveSlotData {
+  const heat = slot.character.reputation.wantedHeat ?? slot.character.reputation.infamy ?? 20;
+  const fine = Math.min(slot.inventory.gold, 15 + Math.floor(heat * 0.5));
+  const confiscatedCount = slot.inventory.items
+    .filter((i) => i.stolen)
+    .reduce((acc, i) => acc + i.quantity, 0);
+  const cleanItems = slot.inventory.items.filter((i) => !i.stolen);
+  const sentenceHours = Math.max(12, Math.min(48, 12 + Math.round(heat * 0.6)));
+  const bailGold = Math.max(25, 35 + Math.round(heat * 1.5));
+
+  const nextEquipped = { ...slot.inventory.equipped };
+  for (const [eqSlot, itemId] of Object.entries(nextEquipped)) {
+    if (itemId && !cleanItems.some((i) => i.id === itemId)) {
+      nextEquipped[eqSlot as keyof typeof nextEquipped] = null;
+    }
+  }
+
+  return {
+    ...slot,
+    updatedAt: new Date().toISOString(),
+    worldState: {
+      ...slot.worldState,
+      currentLocationId: 'town_jail',
+      dungeonState: null,
+      jailState: {
+        cellLocked: true,
+        sentenceHours,
+        bailGold,
+      },
+    },
+    character: {
+      ...slot.character,
+      vitals: {
+        ...slot.character.vitals,
+        hp: Math.max(10, Math.round(slot.character.vitals.maxHp * 0.35)),
+      },
+    },
+    inventory: {
+      ...slot.inventory,
+      gold: Math.max(0, slot.inventory.gold - fine),
+      items: cleanItems,
+      equipped: nextEquipped,
+    },
+    chronicles: [
+      {
+        id: `chronicle-${slot.slotId}-arrest-${Date.now()}`,
+        day: slot.worldState.day,
+        hour: slot.worldState.hour,
+        locationId: 'town_jail',
+        category: 'milestone' as const,
+        text: `Arrested by Town Guards! Fined ${fine}g${confiscatedCount > 0 ? ` and ${confiscatedCount} stolen item(s) confiscated` : ''}. Companions wait outside the prison gates.`,
+      },
+      ...slot.chronicles,
+    ].slice(0, 100),
+  };
+}
+
+export function clearOutlawBounty(
+  slot: SaveSlotData,
+  costGold: number
+): SaveSlotData {
+  if (slot.inventory.gold < costGold) return slot;
+  return {
+    ...slot,
+    updatedAt: new Date().toISOString(),
+    character: {
+      ...slot.character,
+      reputation: {
+        ...slot.character.reputation,
+        infamy: 0,
+        wantedHeat: 0,
+        outlawStatus: false,
+      },
+    },
+    inventory: {
+      ...slot.inventory,
+      gold: slot.inventory.gold - costGold,
+    },
+    chronicles: [
+      {
+        id: `chronicle-${slot.slotId}-clear-bounty-${Date.now()}`,
+        day: slot.worldState.day,
+        hour: slot.worldState.hour,
+        locationId: slot.worldState.currentLocationId,
+        category: 'market' as const,
+        text: `Paid ${costGold}g to expunge your Outlaw bounty and Wanted records.`,
+      },
+      ...slot.chronicles,
+    ].slice(0, 100),
+  };
+}
+
 export function travelToSettlement(
   slot: SaveSlotData,
   targetId: string
@@ -388,16 +571,18 @@ export function travelToSettlement(
   const dest = SETTLEMENTS[targetId];
   if (!dest) return { slot };
 
-  // Skeletons are barred from lawful gates unless they have Stealth >= 2
+  // Skeletons & Archdemons are barred from lawful gates unless disguised or Stealth >= 2
   const stealthLvl = slot.character.skills.stealth?.level ?? 0;
+  const disguised = isPlayerDisguised(slot);
   if (
-    slot.character.race === 'skeleton' &&
+    (slot.character.race === 'skeleton' || slot.character.race === 'archdemon') &&
     dest.lawful &&
+    !disguised &&
     stealthLvl < 2
   ) {
     return {
       slot,
-      blockedReason: `Gate sentries at ${dest.name} bar undead Skeletons! Learn [Stealth] Lv. 2 to sneak in, or travel to Shadowport.`,
+      blockedReason: `Gate sentries at ${dest.name} bar ${slot.character.race === 'skeleton' ? 'undead Skeletons' : 'Archdemons'}! Wear a hood/helm disguise, learn [Stealth] Lv. 2, or travel to Shadowport.`,
     };
   }
 

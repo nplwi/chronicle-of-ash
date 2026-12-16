@@ -40,6 +40,8 @@ export interface ReputationState {
   renown: number;
   infamy: number;
   factions: Record<string, number>;
+  wantedHeat?: number;
+  outlawStatus?: boolean;
 }
 
 export type LaborKind = 'sweep' | 'haul' | 'mine' | 'forage';
@@ -139,6 +141,7 @@ export interface InventoryItem {
   enchantment?: EnchantmentKind;
   durability?: number;
   maxDurability?: number;
+  stolen?: boolean;
   teachesSkillId?: string;
   studyHours?: number;
   sellPrice?: number;
@@ -199,6 +202,11 @@ export interface WorldState {
   activeEvent?: WorldEventState | null;
   lastProcessedDay?: number;
   dungeonState?: DungeonState | null;
+  jailState?: {
+    cellLocked: boolean;
+    sentenceHours: number;
+    bailGold: number;
+  } | null;
 }
 
 export interface StallListing {
@@ -217,6 +225,8 @@ export interface PropertyState {
 
 export type CompanionRole = 'shieldbearer' | 'archer' | 'mage' | 'berserker';
 
+export type CompanionStance = 'follow' | 'hold' | 'retreat';
+
 export interface CompanionState {
   id: string;
   name: string;
@@ -225,6 +235,8 @@ export interface CompanionState {
   damage: number;
   maxHp: number;
   hp: number;
+  bond?: number;
+  stance?: CompanionStance;
 }
 
 export interface BountyContract {

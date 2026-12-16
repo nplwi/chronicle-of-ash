@@ -2,6 +2,7 @@ import type {
   BountyContract,
   ChronicleEntry,
   CompanionRole,
+  CompanionStance,
   CompanionState,
   InventoryItem,
   PropertyState,
@@ -317,6 +318,8 @@ export function hireCompanion(
     damage: tpl.damage,
     maxHp: tpl.maxHp,
     hp: tpl.maxHp,
+    bond: 10,
+    stance: 'follow',
   };
 
   return {
@@ -514,7 +517,13 @@ export function processDailySandboxTick(slot: SaveSlotData): SaveSlotData {
   // 2. Companion Daily Wages
   let companions = [...(slot.companions ?? [])];
   if (companions.length > 0) {
-    const totalWage = companions.reduce((s, c) => s + c.dailyWage, 0) * daysPassed;
+    const totalWage =
+      companions.reduce((s, c) => {
+        const bond = c.bond ?? 10;
+        if (bond >= 80) return s; // Soulbound Legend: 0g upkeep
+        if (bond >= 50) return s + Math.round(c.dailyWage * 0.7); // Sworn Comrade: -30% upkeep
+        return s + c.dailyWage;
+      }, 0) * daysPassed;
     if (gold >= totalWage) {
       gold -= totalWage;
     } else {
@@ -581,5 +590,86 @@ export function processDailySandboxTick(slot: SaveSlotData): SaveSlotData {
       return idx === 0 && existingActive ? existingActive : fresh;
     }),
     chronicles: [...extraChronicles, ...slot.chronicles].slice(0, 100),
+  };
+}
+
+export function setCompanionStance(
+  slot: SaveSlotData,
+  companionId: string,
+  stance: CompanionStance
+): SaveSlotData {
+  const companions = (slot.companions ?? []).map((c) =>
+    c.id === companionId ? { ...c, stance } : c
+  );
+  return { ...slot, companions };
+}
+
+const COMPANION_FAVORITE_GIFTS: Record<string, string[]> = {
+  shieldbearer: ['tavern_stew', 'spiced_steak', 'bog_iron_ore', 'iron_longsword', 'iron_kite_shield'],
+  archer: ['wild_herbs', 'spiced_fish', 'elven_swiftboots', 'cloth_hood', 'elven_longbow'],
+  mage: ['mana_potion', 'monster_core', 'abyssal_core', 'primer_of_flame', 'arcane_grimoire'],
+  berserker: ['abyssal_broth', 'bog_iron_ore', 'mithril_ore', 'steel_greatsword', 'dwarven_full_helm'],
+};
+
+export function giftToCompanion(
+  slot: SaveSlotData,
+  companionId: string,
+  itemId: string
+): { slot: SaveSlotData; message: string; bondDelta: number } {
+  const comp = (slot.companions ?? []).find((c) => c.id === companionId);
+  const invItem = slot.inventory.items.find((i) => i.id === itemId && i.quantity > 0);
+  if (!comp || !invItem) {
+    return { slot, message: 'Item unavailable.', bondDelta: 0 };
+  }
+
+  const favList = COMPANION_FAVORITE_GIFTS[comp.role] ?? [];
+  const isFav =
+    favList.includes(invItem.id) ||
+    (comp.role === 'shieldbearer' && invItem.category === 'consumable') ||
+    (comp.role === 'mage' && invItem.category === 'book');
+  const bondDelta = isFav ? 12 : 4;
+  const oldBond = comp.bond ?? 10;
+  const newBond = Math.min(100, oldBond + bondDelta);
+
+  const items = slot.inventory.items
+    .map((i) => (i.id === itemId ? { ...i, quantity: i.quantity - 1 } : i))
+    .filter((i) => i.quantity > 0);
+
+  const remainingIds = new Set(items.map((i) => i.id));
+  const hotbar = (slot.character.hotbar ?? [null, null, null, null]).map(
+    (id) => (id && !remainingIds.has(id) ? null : id)
+  );
+
+  const companions = (slot.companions ?? []).map((c) =>
+    c.id === companionId ? { ...c, bond: newBond } : c
+  );
+
+  const message = isFav
+    ? `${comp.name}'s eyes light up receiving ${invItem.name}! (+${newBond - oldBond} Bond)`
+    : `${comp.name} appreciates the ${invItem.name}. (+${newBond - oldBond} Bond)`;
+
+  return {
+    slot: {
+      ...slot,
+      character: {
+        ...slot.character,
+        hotbar,
+      },
+      inventory: { ...slot.inventory, items },
+      companions,
+      chronicles: [
+        {
+          id: `chronicle-${slot.slotId}-gift-${Date.now()}`,
+          day: slot.worldState.day,
+          hour: slot.worldState.hour,
+          locationId: slot.worldState.currentLocationId,
+          category: 'milestone' as const,
+          text: `Gifted ${invItem.name} to ${comp.name} (Bond ${newBond}/100).`,
+        },
+        ...slot.chronicles,
+      ].slice(0, 100),
+    },
+    message,
+    bondDelta: newBond - oldBond,
   };
 }

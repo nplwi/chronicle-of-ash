@@ -125,6 +125,8 @@ interface GameWorldCanvasProps {
   agiStat: number;
   isModalOpen: boolean;
   dungeonState?: DungeonState | null;
+  jailCellLocked?: boolean;
+  onAssaultTownNpc?: (npcName: string) => void;
   onCombatStateChange?: (inCombat: boolean) => void;
   onSkillCooldownsChange?: (cds: Record<string, number>) => void;
   onSneakChange?: (sneaking: boolean) => void;
@@ -324,7 +326,8 @@ function canStandAt(
   zone: ZoneDefinition,
   x: number,
   y: number,
-  z: number
+  z: number,
+  jailCellLocked = false
 ): boolean {
   const r = 7;
   const corners = [
@@ -341,10 +344,12 @@ function canStandAt(
   }
 
   for (const entity of zone.entities) {
-    if (entity.solidRadius <= 0) continue;
+    const effectiveRadius =
+      jailCellLocked && entity.kind === 'jail_door' ? 14 : entity.solidRadius;
+    if (effectiveRadius <= 0) continue;
     const ex = entity.tx * TILE_SIZE;
     const ey = entity.ty * TILE_SIZE;
-    if (Math.hypot(x - ex, y - ey) < entity.solidRadius + 6) {
+    if (Math.hypot(x - ex, y - ey) < effectiveRadius + 6) {
       return false;
     }
   }
@@ -373,6 +378,8 @@ export function GameWorldCanvas({
   hostileGuards,
   agiStat,
   isModalOpen,
+  jailCellLocked,
+  onAssaultTownNpc,
   onCombatStateChange,
   onSkillCooldownsChange,
   onSneakChange,
@@ -473,6 +480,8 @@ export function GameWorldCanvas({
     agiStat,
     isModalOpen,
     dungeonState,
+    jailCellLocked,
+    onAssaultTownNpc,
     onCombatStateChange,
     onSkillCooldownsChange,
     onSneakChange,
@@ -510,6 +519,8 @@ export function GameWorldCanvas({
     agiStat,
     isModalOpen,
     dungeonState,
+    jailCellLocked,
+    onAssaultTownNpc,
     onCombatStateChange,
     onSkillCooldownsChange,
     onSneakChange,
@@ -711,6 +722,36 @@ export function GameWorldCanvas({
         break;
       }
     }
+
+    // 3. Check Assault on Non-Hostile Town NPCs
+    if (!hitMonster) {
+      const assaultableKinds = new Set([
+        'npc',
+        'market',
+        'scholar',
+        'trainer_captain',
+        'trainer_smith',
+        'jail_warden',
+      ]);
+      for (const entity of zone.entities) {
+        if (!assaultableKinds.has(entity.kind)) continue;
+        const ex = entity.tx * TILE_SIZE;
+        const ey = entity.ty * TILE_SIZE;
+        if (Math.hypot(hitX - ex, hitY - ey) <= 26) {
+          st.hitFlashes.set(entity.id, 0.2);
+          sfxEngine.playHit();
+          st.feedbacks.push({
+            x: ex,
+            y: ey - 24,
+            text: 'ASSAULT! +25 Wanted',
+            color: '#8B2635',
+            life: 1.1,
+          });
+          propsRef.current.onAssaultTownNpc?.(entity.name);
+          break;
+        }
+      }
+    }
   };
 
   const triggerActiveSkill = (skillId: string) => {
@@ -907,6 +948,26 @@ export function GameWorldCanvas({
         if (dist < bestDist) {
           bestDist = dist;
           best = entity;
+        }
+      }
+      if (st.zoneId !== 'town_jail') {
+        for (const comp of propsRef.current.companions) {
+          const actor = st.companionActors.find((a) => a.id === comp.id);
+          if (!actor) continue;
+          const dist = Math.hypot(st.x - actor.x, st.y - actor.y);
+          if (dist < bestDist) {
+            bestDist = dist;
+            best = {
+              id: comp.id,
+              kind: 'companion',
+              name: comp.name,
+              subtitle: `Talk / Gift · Bond ${comp.bond ?? 10}/100`,
+              tx: actor.x / TILE_SIZE,
+              ty: actor.y / TILE_SIZE,
+              solidRadius: 0,
+              strikeable: false,
+            };
+          }
         }
       }
       return best;
@@ -1128,8 +1189,8 @@ export function GameWorldCanvas({
         const nx = st.x + vx * speed * dt;
         const ny = st.y + vy * speed * dt;
 
-        if (canStandAt(zone, nx, st.y, st.z)) st.x = nx;
-        if (canStandAt(zone, st.x, ny, st.z)) st.y = ny;
+        if (canStandAt(zone, nx, st.y, st.z, p.jailCellLocked)) st.x = nx;
+        if (canStandAt(zone, st.x, ny, st.z, p.jailCellLocked)) st.y = ny;
       } else {
         st.isMoving = false;
       }
@@ -1322,8 +1383,8 @@ export function GameWorldCanvas({
         p.onPlayerDamaged(mitigated);
       }
 
-      // Companions AI (follow player & fight nearby monsters)
-      if (!p.isModalOpen && p.companions.length > 0) {
+      // Companions AI (follow / hold / retreat & fight nearby monsters)
+      if (!p.isModalOpen && p.companions.length > 0 && st.zoneId !== 'town_jail') {
         for (let idx = 0; idx < p.companions.length; idx++) {
           const comp = p.companions[idx];
           let actor = st.companionActors.find((a) => a.id === comp.id);
@@ -1338,6 +1399,11 @@ export function GameWorldCanvas({
           }
           if (actor.cooldown > 0) actor.cooldown = Math.max(0, actor.cooldown - dt);
 
+          const stance = comp.stance ?? 'follow';
+          const bond = comp.bond ?? 10;
+          const effDamage = Math.round(comp.damage * (bond >= 25 ? 1.1 : 1));
+          const lowHpRetreat = comp.hp < comp.maxHp * 0.35;
+
           // Find nearest living monster within 140px
           let targetMonster: ActiveMonster | null = null;
           let bestMDist = 140;
@@ -1350,7 +1416,53 @@ export function GameWorldCanvas({
             }
           }
 
-          if (targetMonster) {
+          if (stance === 'retreat' || (lowHpRetreat && stance !== 'hold')) {
+            // Cease attacking, stay behind player, evade close monsters
+            if (targetMonster && bestMDist < 65) {
+              const dx = actor.x - targetMonster.x;
+              const dy = actor.y - targetMonster.y;
+              const len = Math.hypot(dx, dy) || 1;
+              const nx = actor.x + (dx / len) * 116 * dt;
+              const ny = actor.y + (dy / len) * 116 * dt;
+              if (canStandAt(zone, nx, actor.y, 0)) actor.x = nx;
+              if (canStandAt(zone, actor.x, ny, 0)) actor.y = ny;
+            } else {
+              const backX = st.x + (idx === 0 ? -28 : 28);
+              const backY = st.y + 22;
+              const d = Math.hypot(backX - actor.x, backY - actor.y);
+              if (d > 14) {
+                const nx = actor.x + ((backX - actor.x) / d) * 114 * dt;
+                const ny = actor.y + ((backY - actor.y) / d) * 114 * dt;
+                if (canStandAt(zone, nx, actor.y, 0)) actor.x = nx;
+                if (canStandAt(zone, actor.x, ny, 0)) actor.y = ny;
+              }
+            }
+          } else if (stance === 'hold') {
+            // Hold exact position & attack enemies within reach
+            const range = comp.role === 'shieldbearer' ? 32 : 120;
+            if (targetMonster && bestMDist <= range && actor.cooldown <= 0) {
+              actor.cooldown = comp.role === 'shieldbearer' ? 1.1 : 1.35;
+              if (comp.role === 'shieldbearer') {
+                damageMonster(targetMonster, effDamage, false, 40, 0);
+              } else {
+                const dx = targetMonster.x - actor.x;
+                const dy = targetMonster.y - actor.y;
+                const len = Math.hypot(dx, dy) || 1;
+                st.projectiles.push({
+                  x: actor.x,
+                  y: actor.y,
+                  vx: (dx / len) * 190,
+                  vy: (dy / len) * 190,
+                  damage: effDamage,
+                  fromPlayer: true,
+                  color: comp.role === 'mage' ? '#D96B27' : '#EAE2D3',
+                  radius: 3.5,
+                  life: 1.2,
+                });
+              }
+            }
+          } else if (targetMonster) {
+            // Follow stance: chase & fight
             const range = comp.role === 'shieldbearer' ? 28 : 115;
             if (bestMDist > range) {
               const dx = targetMonster.x - actor.x;
@@ -1363,7 +1475,7 @@ export function GameWorldCanvas({
             } else if (actor.cooldown <= 0) {
               actor.cooldown = comp.role === 'shieldbearer' ? 1.1 : 1.35;
               if (comp.role === 'shieldbearer') {
-                damageMonster(targetMonster, comp.damage, false, 40, 0);
+                damageMonster(targetMonster, effDamage, false, 40, 0);
               } else {
                 const dx = targetMonster.x - actor.x;
                 const dy = targetMonster.y - actor.y;
@@ -1373,7 +1485,7 @@ export function GameWorldCanvas({
                   y: actor.y,
                   vx: (dx / len) * 190,
                   vy: (dy / len) * 190,
-                  damage: comp.damage,
+                  damage: effDamage,
                   fromPlayer: true,
                   color: comp.role === 'mage' ? '#D96B27' : '#EAE2D3',
                   radius: 3.5,
@@ -1673,14 +1785,19 @@ export function GameWorldCanvas({
           }
         }
 
-        const companionRenderables: Renderable[] = p.companions
-          .map((comp) => {
-            const actor = st.companionActors.find((a) => a.id === comp.id);
-            return actor
-              ? { kind: 'companion' as const, y: actor.y, actor, comp }
-              : null;
-          })
-          .filter((x): x is Extract<Renderable, { kind: 'companion' }> => Boolean(x));
+        const companionRenderables: Renderable[] =
+          st.zoneId === 'town_jail'
+            ? []
+            : p.companions
+                .map((comp) => {
+                  const actor = st.companionActors.find((a) => a.id === comp.id);
+                  return actor
+                    ? { kind: 'companion' as const, y: actor.y, actor, comp }
+                    : null;
+                })
+                .filter((x): x is Extract<Renderable, { kind: 'companion' }> =>
+                  Boolean(x)
+                );
 
         const renderables: Renderable[] = [
           ...ySortedTiles,
@@ -1753,6 +1870,15 @@ export function GameWorldCanvas({
               now
             );
           } else if (item.kind === 'companion') {
+            if ((item.comp.stance ?? 'follow') === 'hold') {
+              ctx.save();
+              ctx.strokeStyle = 'rgba(166, 124, 55, 0.7)';
+              ctx.lineWidth = 1.5;
+              ctx.beginPath();
+              ctx.ellipse(item.actor.x, item.actor.y + 8, 14, 7, 0, 0, Math.PI * 2);
+              ctx.stroke();
+              ctx.restore();
+            }
             drawCompanion(
               ctx,
               item.actor.x,

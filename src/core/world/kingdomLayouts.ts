@@ -55,6 +55,26 @@ function baseAvenues(grid: TileType[][], roadTile: TileType = 'dirt') {
   rect(grid, 1, 22, KINGDOM_COLS - 2, 3, roadTile);
 }
 
+function stampEstateYard(
+  grid: TileType[][],
+  doorTx: number,
+  doorTy: number,
+  yardGround: TileType = 'grass'
+) {
+  // Clear 7x6 yard pad around the 5x4 Player Manor
+  rect(grid, doorTx - 3, doorTy - 3, 7, 6, yardGround);
+  // Cobblestone walkway from front porch south to road
+  rect(grid, doorTx, doorTy, 1, 4, 'wilds_path');
+  rect(grid, doorTx - 1, doorTy, 3, 1, 'wilds_path');
+  // Tidy fenced front yard with open front gate at doorTx
+  for (let fx = doorTx - 3; fx <= doorTx + 3; fx++) {
+    if (fx === doorTx) continue;
+    if (doorTy + 2 < KINGDOM_ROWS - 1) {
+      grid[doorTy + 2][fx] = 'fence';
+    }
+  }
+}
+
 /** 1. Kingdom of Ashford (64x48) */
 export function buildAshfordKingdomGrid(): TileType[][] {
   const g = makeGrid('grass');
@@ -103,6 +123,7 @@ export function buildAshfordKingdomGrid(): TileType[][] {
   // South Gate & East Gate Road Openings
   rect(g, 30, 46, 3, 2, 'wilds_path');
   rect(g, 62, 22, 2, 3, 'wilds_path');
+  stampEstateYard(g, 16, 9, 'grass');
 
   return g;
 }
@@ -146,6 +167,7 @@ export function buildIronholdKingdomGrid(): TileType[][] {
   rect(g, 8, 38, 48, 7, 'grass');
   rect(g, 26, 38, 11, 7, 'dirt');
   rect(g, 30, 45, 3, 2, 'wilds_path');
+  stampEstateYard(g, 16, 15, 'dirt');
 
   return g;
 }
@@ -182,6 +204,7 @@ export function buildSylvanreachKingdomGrid(): TileType[][] {
   // Southern Herb Gardens
   rect(g, 10, 35, 44, 10, 'grass');
   rect(g, 28, 35, 7, 10, 'dirt');
+  stampEstateYard(g, 16, 16, 'grass');
 
   return g;
 }
@@ -215,6 +238,7 @@ export function buildNocturniaKingdomGrid(): TileType[][] {
 
   // South Gate toward Whispering Woods
   rect(g, 30, 45, 3, 3, 'wilds_path');
+  stampEstateYard(g, 16, 13, 'grass');
 
   return g;
 }
@@ -249,6 +273,7 @@ export function buildGrogKragKingdomGrid(): TileType[][] {
   rect(g, 7, 30, 16, 1, 'fence');
   rect(g, 7, 41, 16, 1, 'fence');
   rect(g, 42, 30, 15, 12, 'dirt');
+  stampEstateYard(g, 17, 33, 'dirt');
 
   return g;
 }
@@ -293,6 +318,7 @@ export function buildIgnisAbyssKingdomGrid(): TileType[][] {
   // Southern Bastion Walkways
   rect(g, 10, 30, 16, 9, 'dirt');
   rect(g, 38, 30, 16, 9, 'dirt');
+  stampEstateYard(g, 22, 33, 'dirt');
 
   return g;
 }

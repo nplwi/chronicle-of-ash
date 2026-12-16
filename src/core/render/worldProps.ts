@@ -536,6 +536,57 @@ export function drawWorldProp(
     ctx.fillRect(cx - 4, cy - 11, 8, 8);
     ctx.fillStyle = '#FFFDF5';
     ctx.fillRect(cx - 2, cy - 9, 4, 4);
+  } else if (entity.kind === 'estate_door' || entity.kind === 'estate_exit') {
+    ctx.fillStyle = '#241C18';
+    ctx.fillRect(cx - 11, cy - 16, 22, 22);
+    ctx.fillStyle = '#754C2E';
+    ctx.fillRect(cx - 9, cy - 14, 18, 19);
+    ctx.fillStyle = '#D49B4B';
+    ctx.fillRect(cx - 7, cy - 12, 14, 4);
+    ctx.fillRect(cx + 4, cy - 4, 3, 3);
+  } else if (entity.kind === 'estate_blueprint') {
+    ctx.fillStyle = '#241C18';
+    ctx.fillRect(cx - 13, cy - 10, 26, 18);
+    ctx.fillStyle = '#754C2E';
+    ctx.fillRect(cx - 12, cy - 9, 24, 16);
+    ctx.fillStyle = '#3B6291';
+    ctx.fillRect(cx - 9, cy - 7, 18, 10);
+    ctx.fillStyle = '#FFFDF5';
+    ctx.fillRect(cx - 7, cy - 5, 14, 1);
+    ctx.fillRect(cx - 7, cy - 2, 10, 1);
+  } else if (entity.kind === 'estate_bed') {
+    // Royal Canopy Bed
+    ctx.fillStyle = '#241C18';
+    ctx.fillRect(cx - 14, cy - 14, 28, 24);
+    ctx.fillStyle = '#5E3D25';
+    ctx.fillRect(cx - 13, cy - 13, 26, 22);
+    ctx.fillStyle = '#8B2635';
+    ctx.fillRect(cx - 11, cy - 5, 22, 12);
+    ctx.fillStyle = '#FFFDF5';
+    ctx.fillRect(cx - 9, cy - 11, 18, 5);
+    ctx.fillStyle = '#D49B4B';
+    ctx.fillRect(cx - 13, cy - 13, 3, 3);
+    ctx.fillRect(cx + 10, cy - 13, 3, 3);
+  } else if (entity.kind === 'estate_mannequin') {
+    // Armory Mannequin & Weapon Rack
+    ctx.fillStyle = '#241C18';
+    ctx.fillRect(cx - 10, cy - 16, 20, 22);
+    ctx.fillStyle = '#6E4C2B';
+    ctx.fillRect(cx - 2, cy - 14, 4, 18);
+    ctx.fillStyle = '#96A0AB';
+    ctx.fillRect(cx - 7, cy - 11, 14, 9);
+    ctx.fillStyle = '#D49B4B';
+    ctx.fillRect(cx - 7, cy - 5, 14, 2);
+  } else if (entity.kind === 'estate_hearth') {
+    // Private Cooking Hearth
+    ctx.fillStyle = '#241C18';
+    ctx.fillRect(cx - 13, cy - 14, 26, 20);
+    ctx.fillStyle = '#5C5754';
+    ctx.fillRect(cx - 12, cy - 13, 24, 18);
+    ctx.fillStyle = '#E66B27';
+    ctx.fillRect(cx - 6, cy - 4, 12, 7);
+    ctx.fillStyle = '#F7D046';
+    ctx.fillRect(cx - 3, cy - 2, 6, 4);
   }
 
   if (isHighlighted) {
@@ -553,5 +604,239 @@ export function drawWorldProp(
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('E', cx, badgeY - 1);
+  }
+}
+
+interface EstateTheme {
+  wall: string;
+  wallShade: string;
+  trim: string;
+  roof: string;
+  roofDark: string;
+  roofHighlight: string;
+  door: string;
+  windowGlow: string;
+  lantern: string;
+  hornedEaves?: boolean;
+}
+
+const ESTATE_THEMES: Record<string, EstateTheme> = {
+  ashford_outskirts: {
+    wall: '#EFE6D5',
+    wallShade: '#D6C8B0',
+    trim: '#6E4C2B',
+    roof: '#8B2635',
+    roofDark: '#5C1822',
+    roofHighlight: '#B53B4D',
+    door: '#754C2E',
+    windowGlow: '#F7D046',
+    lantern: '#FFB347',
+  },
+  ironhold: {
+    wall: '#78726B',
+    wallShade: '#57514D',
+    trim: '#433F3C',
+    roof: '#4C5661',
+    roofDark: '#2E343B',
+    roofHighlight: '#707E8C',
+    door: '#5E3D25',
+    windowGlow: '#4FD1C5',
+    lantern: '#4FD1C5',
+  },
+  sylvanreach: {
+    wall: '#D6D2C7',
+    wallShade: '#B3AEA2',
+    trim: '#7D7668',
+    roof: '#3A5A40',
+    roofDark: '#243B28',
+    roofHighlight: '#569E3B',
+    door: '#6E5A44',
+    windowGlow: '#8CE0FF',
+    lantern: '#6EB5E5',
+  },
+  nocturnia: {
+    wall: '#4A4059',
+    wallShade: '#312A3E',
+    trim: '#1E1926',
+    roof: '#2D243B',
+    roofDark: '#1A1424',
+    roofHighlight: '#6E1E34',
+    door: '#3B1822',
+    windowGlow: '#E64965',
+    lantern: '#E64965',
+  },
+  grog_krag: {
+    wall: '#8C673D',
+    wallShade: '#694C2B',
+    trim: '#47321A',
+    roof: '#5C4430',
+    roofDark: '#3B2B1E',
+    roofHighlight: '#8F6A4A',
+    door: '#472B1A',
+    windowGlow: '#F7BA4F',
+    lantern: '#E66B27',
+  },
+  ignis_abyss: {
+    wall: '#33262B',
+    wallShade: '#1F161A',
+    trim: '#D49B4B',
+    roof: '#24181D',
+    roofDark: '#140C0F',
+    roofHighlight: '#9E2B3B',
+    door: '#4A181F',
+    windowGlow: '#FF6B35',
+    lantern: '#FF6B35',
+    hornedEaves: true,
+  },
+  shadowport: {
+    wall: '#6E5843',
+    wallShade: '#4E3D2E',
+    trim: '#36291E',
+    roof: '#3C5466',
+    roofDark: '#243542',
+    roofHighlight: '#587A94',
+    door: '#4E3824',
+    windowGlow: '#7EC8E3',
+    lantern: '#4FD1C5',
+  },
+};
+
+export function drawPlayerEstateExterior(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  zoneId: string,
+  timeMs: number,
+  estateOwned: boolean,
+  playerName: string,
+  isDarkOrNight: boolean,
+  isHighlighted: boolean
+) {
+  const t = ESTATE_THEMES[zoneId] ?? ESTATE_THEMES.ashford_outskirts;
+
+  // Ground drop shadow
+  ctx.fillStyle = 'rgba(20, 14, 10, 0.34)';
+  ctx.fillRect(cx - 76, cy - 6, 152, 12);
+
+  // Exterior Walls (144x44)
+  ctx.fillStyle = '#14100E';
+  ctx.fillRect(cx - 73, cy - 48, 146, 46);
+  ctx.fillStyle = t.wall;
+  ctx.fillRect(cx - 71, cy - 46, 142, 42);
+  ctx.fillStyle = t.wallShade;
+  ctx.fillRect(cx - 71, cy - 12, 142, 8);
+
+  // Corner & Center Timber/Stone Pillars
+  ctx.fillStyle = t.trim;
+  ctx.fillRect(cx - 71, cy - 46, 6, 42);
+  ctx.fillRect(cx + 65, cy - 46, 6, 42);
+  ctx.fillRect(cx - 20, cy - 46, 4, 42);
+  ctx.fillRect(cx + 16, cy - 46, 4, 42);
+
+  // Lit Windows (Left & Right)
+  const lit = estateOwned || isDarkOrNight;
+  for (const wx of [cx - 52, cx + 34]) {
+    ctx.fillStyle = '#14100E';
+    ctx.fillRect(wx - 1, cy - 36, 20, 18);
+    ctx.fillStyle = lit ? t.windowGlow : '#36414D';
+    ctx.fillRect(wx + 1, cy - 34, 16, 14);
+    ctx.fillStyle = t.trim;
+    ctx.fillRect(wx + 8, cy - 34, 2, 14);
+    ctx.fillRect(wx + 1, cy - 28, 16, 2);
+  }
+
+  // Stone/Brick Chimney + Animated Smoke Puffs when owned
+  ctx.fillStyle = '#14100E';
+  ctx.fillRect(cx + 38, cy - 106, 16, 24);
+  ctx.fillStyle = '#6B655E';
+  ctx.fillRect(cx + 40, cy - 104, 12, 20);
+  ctx.fillStyle = '#4A4540';
+  ctx.fillRect(cx + 39, cy - 106, 14, 4);
+  if (estateOwned) {
+    for (let i = 0; i < 3; i++) {
+      const phase = ((timeMs / 1000 + i * 0.65) % 2) / 2;
+      const sy = cy - 108 - phase * 22;
+      const sx = cx + 45 + Math.sin(timeMs / 400 + i) * 3;
+      const alpha = (1 - phase) * 0.55;
+      ctx.fillStyle = `rgba(244, 239, 230, ${alpha})`;
+      ctx.fillRect(Math.round(sx - 3), Math.round(sy), 6, 5);
+    }
+  }
+
+  // Pitched Shingled Roof & Overhanging Eaves (156x46)
+  ctx.fillStyle = '#14100E';
+  ctx.fillRect(cx - 79, cy - 92, 158, 46);
+  ctx.fillStyle = t.roof;
+  ctx.fillRect(cx - 77, cy - 90, 154, 42);
+  // Shingle rows & ridge highlight
+  ctx.fillStyle = t.roofHighlight;
+  ctx.fillRect(cx - 75, cy - 90, 150, 5);
+  ctx.fillStyle = t.roofDark;
+  for (let ry = cy - 80; ry <= cy - 54; ry += 8) {
+    ctx.fillRect(cx - 77, ry, 154, 2);
+  }
+  ctx.fillRect(cx - 79, cy - 48, 158, 4);
+
+  if (t.hornedEaves) {
+    ctx.fillStyle = '#D49B4B';
+    ctx.fillRect(cx - 82, cy - 95, 5, 8);
+    ctx.fillRect(cx + 77, cy - 95, 5, 8);
+  }
+
+  // Front Porch Step & Reinforced Entry Door
+  ctx.fillStyle = '#14100E';
+  ctx.fillRect(cx - 22, cy - 5, 44, 10);
+  ctx.fillStyle = '#8A7F74';
+  ctx.fillRect(cx - 20, cy - 3, 40, 7);
+
+  ctx.fillStyle = '#14100E';
+  ctx.fillRect(cx - 14, cy - 36, 28, 32);
+  ctx.fillStyle = t.door;
+  ctx.fillRect(cx - 12, cy - 34, 24, 29);
+  ctx.fillStyle = '#D49B4B';
+  ctx.fillRect(cx + 6, cy - 20, 3, 4);
+  ctx.fillRect(cx - 10, cy - 32, 20, 2);
+
+  // Wall Lantern Sconce & Potted Shrubs
+  const flicker = Math.floor(timeMs / 180) % 2 === 0;
+  ctx.fillStyle = '#14100E';
+  ctx.fillRect(cx - 24, cy - 28, 6, 8);
+  ctx.fillStyle = flicker ? t.lantern : '#F7D046';
+  ctx.fillRect(cx - 23, cy - 26, 4, 5);
+
+  for (const sx of [cx - 32, cx + 24]) {
+    ctx.fillStyle = '#14100E';
+    ctx.fillRect(sx, cy - 10, 10, 10);
+    ctx.fillStyle = '#754C2E';
+    ctx.fillRect(sx + 1, cy - 5, 8, 4);
+    ctx.fillStyle = '#3A5A40';
+    ctx.fillRect(sx + 1, cy - 10, 8, 6);
+    ctx.fillStyle = '#F28CA8';
+    ctx.fillRect(sx + 3, cy - 9, 2, 2);
+  }
+
+  // Brass Crest Sign / Ownership Plaque
+  ctx.fillStyle = '#14100E';
+  ctx.fillRect(cx + 16, cy - 24, 14, 11);
+  ctx.fillStyle = estateOwned ? '#D49B4B' : '#8B2635';
+  ctx.fillRect(cx + 17, cy - 23, 12, 9);
+  ctx.fillStyle = '#FFFDF5';
+  ctx.fillRect(cx + 19, cy - 20, 8, 2);
+  ctx.fillRect(cx + 19, cy - 17, 6, 1);
+
+  if (isHighlighted) {
+    const bob = Math.sin(timeMs / 180) * 2;
+    const label = estateOwned ? `${playerName}'s Estate` : 'For Sale (250g)';
+    ctx.font = 'bold 9px monospace';
+    const tw = Math.max(76, ctx.measureText(label).width + 14);
+    const badgeY = cy - 48 + bob;
+    ctx.fillStyle = '#14100E';
+    ctx.fillRect(cx - tw / 2, badgeY - 10, tw, 18);
+    ctx.fillStyle = '#F4EFE6';
+    ctx.fillRect(cx - tw / 2 + 1, badgeY - 9, tw - 2, 16);
+    ctx.fillStyle = estateOwned ? '#3A5A40' : '#8B2635';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`[E] ${label}`, cx, badgeY - 1);
   }
 }

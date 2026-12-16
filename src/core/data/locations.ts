@@ -139,6 +139,13 @@ export const LOCATIONS: Record<string, LocationDefinition> = {
     description: 'Damp stone cells beneath the watchtower. Break rocks, bribe the warden, or pry the sewer grate.',
     actions: [],
   },
+  player_estate: {
+    id: 'player_estate',
+    name: 'Personal Estate',
+    region: 'Private Sanctuary',
+    description: 'Your personal hearth and fortified estate interior. Install upgrades at the Blueprint Table.',
+    actions: [],
+  },
 };
 
 export const DEFAULT_LOCATION_ID = 'ashford_outskirts';

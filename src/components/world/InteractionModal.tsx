@@ -26,6 +26,8 @@ import {
 } from '../../core/engine/economyEngine';
 import {
   acceptBounty,
+  buyEstateDeed,
+  buyEstateUpgrade,
   buyPlayerStallDeed,
   buyStorageChestDeed,
   cancelStallListing,
@@ -33,12 +35,17 @@ import {
   depositToChest,
   dismissCompanion,
   ensureBounties,
+  equipLoadoutPreset,
+  ESTATE_DEED_PRICE,
+  ESTATE_UPGRADES,
   getPropertyDeedPrice,
   getPropertyState,
   giftToCompanion,
   HIREABLE_COMPANIONS,
   hireCompanion,
   listOnPlayerStall,
+  restInCanopyBed,
+  saveLoadoutPreset,
   STALL_DEED_PRICE,
   withdrawFromChest,
 } from '../../core/engine/sandboxEngine';
@@ -2467,6 +2474,271 @@ export function InteractionModal({
                   </div>
                 </div>
               )}
+            </div>
+          )}
+
+          {entity.kind === 'estate_door' && (() => {
+            const owned = Boolean(prop.estateOwned || prop.chestUnlocked);
+            const deedPrice = getPropertyDeedPrice(slot, ESTATE_DEED_PRICE);
+            return (
+              <div className="space-y-3">
+                <p className="text-xs text-[#5C5346]">
+                  {owned
+                    ? 'Your private residence awaits inside. Enter to manage estate upgrades, rest in your Royal Canopy Bed, swap gear loadouts, or craft at home.'
+                    : `Purchase a Personal Estate Deed (${deedPrice}g${homelandActive ? ' · 50% Homeland Discount' : ''}) to unlock your private interior and install functional upgrades across kingdoms.`}
+                </p>
+                {!owned ? (
+                  <button
+                    type="button"
+                    disabled={inventory.gold < deedPrice}
+                    onClick={async () => {
+                      sfxEngine.playCoin();
+                      await onUpdateSlot((s) => buyEstateDeed(s));
+                    }}
+                    className="w-full border border-[#3A5A40] bg-[#3A5A40] px-4 py-2 text-xs font-semibold uppercase tracking-wider text-[#F4EFE6] hover:bg-[#2F4A34] disabled:opacity-45"
+                  >
+                    Buy Personal Estate Deed ({deedPrice}g)
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await onUpdateSlot((s) => ({
+                        ...s,
+                        worldState: {
+                          ...s.worldState,
+                          currentLocationId: 'player_estate',
+                        },
+                        property: {
+                          ...getPropertyState(s),
+                          estateOwned: true,
+                          estateReturnZone: {
+                            zoneId: currentCityId,
+                            tx: entity.tx,
+                            ty: entity.ty,
+                          },
+                        },
+                      }));
+                      onClose();
+                    }}
+                    className="w-full border border-[#A67C37] bg-[#1E1B18] px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-[#F4EFE6] hover:bg-[#A67C37] hover:text-[#1E1B18]"
+                  >
+                    Enter Personal Estate
+                  </button>
+                )}
+              </div>
+            );
+          })()}
+
+          {entity.kind === 'estate_exit' && (
+            <div className="space-y-3">
+              <p className="text-xs text-[#5C5346]">
+                Step back outside onto your exterior house porch.
+              </p>
+              <button
+                type="button"
+                onClick={async () => {
+                  const retZone =
+                    prop.estateReturnZone?.zoneId ?? 'ashford_outskirts';
+                  await onUpdateSlot((s) => ({
+                    ...s,
+                    worldState: {
+                      ...s.worldState,
+                      currentLocationId: retZone,
+                    },
+                  }));
+                  onClose();
+                }}
+                className="w-full border border-[#3A5A40] bg-[#3A5A40] px-4 py-2 text-xs font-semibold uppercase tracking-wider text-[#F4EFE6] hover:bg-[#2F4A34]"
+              >
+                Exit to Town Porch
+              </button>
+            </div>
+          )}
+
+          {entity.kind === 'estate_blueprint' && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between border-b border-[#C8BFA8] pb-2 text-xs">
+                <span className="text-[#5C5346]">
+                  Install permanent upgrades in your Personal Estate
+                </span>
+                <span className="font-mono font-bold text-[#1E1B18]">
+                  Purse: {formatGold(inventory.gold)}
+                </span>
+              </div>
+              <div className="space-y-2">
+                {ESTATE_UPGRADES.map((u) => {
+                  const installed = Boolean(prop.estateUpgrades?.[u.id]);
+                  return (
+                    <div
+                      key={u.id}
+                      className="flex items-center justify-between gap-3 border border-[#C8BFA8] bg-[#EAE2D3] p-2.5 text-xs"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="font-semibold text-[#1E1B18]">
+                          {u.name}
+                        </div>
+                        <div className="text-[11px] text-[#5C5346]">
+                          {u.description}
+                        </div>
+                      </div>
+                      {installed ? (
+                        <span className="shrink-0 border border-[#3A5A40] bg-[#3A5A40]/15 px-2.5 py-1 font-mono text-[10px] font-bold uppercase text-[#3A5A40]">
+                          Installed
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={inventory.gold < u.price}
+                          onClick={async () => {
+                            sfxEngine.playCoin();
+                            await onUpdateSlot((s) => buyEstateUpgrade(s, u.id));
+                          }}
+                          className="shrink-0 border border-[#A67C37] bg-[#1E1B18] px-3 py-1.5 font-mono text-[11px] font-semibold text-[#F4EFE6] hover:bg-[#A67C37] hover:text-[#1E1B18] disabled:opacity-45"
+                        >
+                          {u.price}g
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {entity.kind === 'estate_bed' && (
+            <div className="space-y-3">
+              <p className="text-xs text-[#5C5346]">
+                Rest in your Royal Canopy Bed for free to restore{' '}
+                <strong>100% HP, MP, and Stamina</strong> and gain the{' '}
+                <strong>Well-Rested</strong> buff (+10% XP Gain &amp; +10% Max
+                Stamina for 12h).
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    sfxEngine.playCoin();
+                    await onUpdateSlot((s) => restInCanopyBed(s, 'morning'));
+                    onClose();
+                  }}
+                  className="border border-[#3A5A40] bg-[#3A5A40] px-3 py-2 text-xs font-semibold text-[#F4EFE6] hover:bg-[#2F4A34]"
+                >
+                  Rest to Morning (07:00)
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    sfxEngine.playCoin();
+                    await onUpdateSlot((s) => restInCanopyBed(s, 'night'));
+                    onClose();
+                  }}
+                  className="border border-[#2C4D75] bg-[#2C4D75] px-3 py-2 text-xs font-semibold text-[#F4EFE6] hover:bg-[#223B59]"
+                >
+                  Rest to Night (20:00)
+                </button>
+              </div>
+            </div>
+          )}
+
+          {entity.kind === 'estate_mannequin' && (
+            <div className="space-y-3">
+              <p className="text-xs text-[#5C5346]">
+                Save your current 8-slot equipment setup to{' '}
+                <strong>Loadout A</strong> or <strong>Loadout B</strong>, or
+                one-click swap between them anytime you visit your estate.
+              </p>
+              {(['A', 'B'] as const).map((key) => {
+                const preset = prop.loadouts?.[key];
+                const count = preset
+                  ? Object.values(preset).filter(Boolean).length
+                  : 0;
+                return (
+                  <div
+                    key={key}
+                    className="flex items-center justify-between border border-[#C8BFA8] bg-[#EAE2D3] p-3 text-xs"
+                  >
+                    <div>
+                      <div className="font-display font-bold text-[#1E1B18]">
+                        Loadout {key}
+                      </div>
+                      <div className="font-mono text-[11px] text-[#5C5346]">
+                        {preset
+                          ? `${count} equipped slot(s) saved`
+                          : 'No preset saved yet'}
+                      </div>
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sfxEngine.playCoin();
+                          void onUpdateSlot((s) => saveLoadoutPreset(s, key));
+                        }}
+                        className="border border-[#A67C37] bg-[#1E1B18] px-2.5 py-1 text-[11px] font-semibold text-[#F4EFE6] hover:bg-[#A67C37] hover:text-[#1E1B18]"
+                      >
+                        Save Current
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!preset}
+                        onClick={() => {
+                          sfxEngine.playCoin();
+                          void onUpdateSlot((s) => equipLoadoutPreset(s, key));
+                        }}
+                        className="border border-[#3A5A40] bg-[#3A5A40] px-2.5 py-1 text-[11px] font-semibold text-[#F4EFE6] hover:bg-[#2F4A34] disabled:opacity-40"
+                      >
+                        Equip {key}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {entity.kind === 'estate_hearth' && (
+            <div className="space-y-2.5">
+              <p className="text-xs text-[#5C5346]">
+                Private Estate Hearth — Cook meals to restore Satiety and gain
+                timed combat buffs.
+              </p>
+              <div className="max-h-[260px] space-y-1.5 overflow-y-auto pr-1">
+                {COOKING_RECIPES.map((rec) => {
+                  const canCook = rec.ingredients.every(
+                    (ing) => countTemplate(ing.templateId) >= ing.count
+                  );
+                  return (
+                    <button
+                      key={rec.id}
+                      type="button"
+                      disabled={!canCook}
+                      onClick={() => {
+                        sfxEngine.playCoin();
+                        void onUpdateSlot((s) => cookMeal(s, rec));
+                      }}
+                      className="flex w-full items-center justify-between border border-[#C8BFA8] bg-[#EAE2D3] px-3 py-2 text-left text-xs hover:border-[#A67C37] disabled:opacity-45"
+                    >
+                      <div>
+                        <div className="font-semibold text-[#1E1B18]">
+                          {rec.name}
+                        </div>
+                        <div className="text-[11px] text-[#5C5346]">
+                          {rec.ingredients
+                            .map(
+                              (i) =>
+                                `${i.count}x ${ITEM_TEMPLATES[i.templateId]?.name ?? i.templateId}`
+                            )
+                            .join(', ')}
+                        </div>
+                      </div>
+                      <span className="font-mono text-[10px] text-[#3A5A40]">
+                        Cook
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
 

@@ -437,6 +437,10 @@ export function GameHud({ slot }: GameHudProps) {
         agiStat={character.stats.agi}
         dungeonState={worldState.dungeonState}
         jailCellLocked={Boolean(worldState.jailState?.cellLocked)}
+        estateUpgrades={slot.property?.estateUpgrades}
+        estateReturnZone={slot.property?.estateReturnZone}
+        estateOwned={Boolean(slot.property?.estateOwned || slot.property?.chestUnlocked)}
+        playerName={character.name}
         isModalOpen={Boolean(activeEntity) || Boolean(drawerTab) || mapOpen}
         onCombatStateChange={setInCombat}
         onSkillCooldownsChange={setSkillCooldowns}

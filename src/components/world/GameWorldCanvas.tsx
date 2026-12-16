@@ -12,6 +12,7 @@ import type {
   CharacterSkill,
   CompanionState,
   DungeonState,
+  EstateUpgradeId,
   RaceId,
   RacialQuestProgress,
   ToolKind,
@@ -22,6 +23,7 @@ import {
   type MonsterArchetype,
 } from '../../core/world/monsters';
 import { drawMonsterSprite } from '../../core/render/monsterSprites';
+import { drawPlayerEstateExterior } from '../../core/render/worldProps';
 import {
   getKingdomGuardRace,
   KINGDOM_CITIZENS,
@@ -54,6 +56,18 @@ interface FloatingText {
   text: string;
   color: string;
   life: number;
+}
+
+interface BiomeParticle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  life: number;
+  maxLife: number;
+  kind: 'firefly' | 'ash' | 'ember' | 'petal' | 'rain';
+  color: string;
+  phase: number;
 }
 
 interface ActiveMonster {
@@ -139,6 +153,10 @@ interface GameWorldCanvasProps {
   isModalOpen: boolean;
   dungeonState?: DungeonState | null;
   jailCellLocked?: boolean;
+  estateUpgrades?: Partial<Record<EstateUpgradeId, boolean>>;
+  estateReturnZone?: { zoneId: string; tx: number; ty: number } | null;
+  estateOwned?: boolean;
+  playerName?: string;
   onAssaultTownNpc?: (npcName: string) => void;
   onCombatStateChange?: (inCombat: boolean) => void;
   onSkillCooldownsChange?: (cds: Record<string, number>) => void;
@@ -369,11 +387,18 @@ function canStandAt(
   }
 
   for (const entity of zone.entities) {
+    const ex = entity.tx * TILE_SIZE;
+    const ey = entity.ty * TILE_SIZE;
+    if (entity.kind === 'estate_door') {
+      // Solid 5x2 manor building footprint above the front porch
+      if (Math.abs(x - ex) < 74 && y < ey - 4 && y > ey - 72) {
+        return false;
+      }
+      continue;
+    }
     const effectiveRadius =
       jailCellLocked && entity.kind === 'jail_door' ? 14 : entity.solidRadius;
     if (effectiveRadius <= 0) continue;
-    const ex = entity.tx * TILE_SIZE;
-    const ey = entity.ty * TILE_SIZE;
     if (Math.hypot(x - ex, y - ey) < effectiveRadius + 6) {
       return false;
     }
@@ -463,6 +488,10 @@ export function GameWorldCanvas({
   agiStat,
   isModalOpen,
   jailCellLocked,
+  estateUpgrades,
+  estateReturnZone,
+  estateOwned,
+  playerName,
   onAssaultTownNpc,
   onCombatStateChange,
   onSkillCooldownsChange,
@@ -538,6 +567,7 @@ export function GameWorldCanvas({
     citizenActors: createZoneCitizens(initialZone.id),
     companionActors: [] as CompanionActor[],
     projectiles: [] as ActiveProjectile[],
+    biomeParticles: [] as BiomeParticle[],
     slashWaveTimer: 0,
     shakeTimer: 0,
     shakeIntensity: 0,
@@ -574,6 +604,10 @@ export function GameWorldCanvas({
     isModalOpen,
     dungeonState,
     jailCellLocked,
+    estateUpgrades,
+    estateReturnZone,
+    estateOwned,
+    playerName,
     onAssaultTownNpc,
     onCombatStateChange,
     onSkillCooldownsChange,
@@ -616,6 +650,10 @@ export function GameWorldCanvas({
     isModalOpen,
     dungeonState,
     jailCellLocked,
+    estateUpgrades,
+    estateReturnZone,
+    estateOwned,
+    playerName,
     onAssaultTownNpc,
     onCombatStateChange,
     onSkillCooldownsChange,
@@ -641,6 +679,7 @@ export function GameWorldCanvas({
         zoneId,
         propsRef.current.dungeonState
       ).zone;
+      const prevZoneId = st.zoneId;
       st.zoneId = nextZone.id;
       if (st.pendingSpawn) {
         const safe = findNearestWalkableTile(
@@ -651,6 +690,18 @@ export function GameWorldCanvas({
         st.x = safe.x;
         st.y = safe.y;
         st.pendingSpawn = null;
+      } else if (
+        prevZoneId === 'player_estate' &&
+        propsRef.current.estateReturnZone?.zoneId === nextZone.id
+      ) {
+        const ret = propsRef.current.estateReturnZone;
+        const safe = findNearestWalkableTile(
+          nextZone,
+          ret.tx * TILE_SIZE,
+          (ret.ty + 1.5) * TILE_SIZE
+        );
+        st.x = safe.x;
+        st.y = safe.y;
       } else {
         const safe = findNearestWalkableTile(
           nextZone,
@@ -680,6 +731,7 @@ export function GameWorldCanvas({
         cooldown: 0,
       }));
       st.projectiles = [];
+      st.biomeParticles = [];
       st.lastNearbyId = null;
       propsRef.current.onNearbyEntityChange(null);
     }
@@ -1048,6 +1100,19 @@ export function GameWorldCanvas({
       let best: WorldEntity | null = null;
       let bestDist = 46;
       for (const entity of zone.entities) {
+        if (
+          st.zoneId === 'player_estate' &&
+          ((entity.id === 'estate_bed' &&
+            !propsRef.current.estateUpgrades?.canopy_bed) ||
+            (entity.id === 'estate_mannequin' &&
+              !propsRef.current.estateUpgrades?.armory_mannequin) ||
+            ((entity.id === 'estate_anvil' ||
+              entity.id === 'estate_alchemy' ||
+              entity.id === 'estate_hearth') &&
+              !propsRef.current.estateUpgrades?.artisan_workshop))
+        ) {
+          continue;
+        }
         const dist = Math.hypot(
           st.x - entity.tx * TILE_SIZE,
           st.y - entity.ty * TILE_SIZE
@@ -1853,6 +1918,18 @@ export function GameWorldCanvas({
       let nearest: WorldEntity | null = null;
       let bestDist = 46;
       for (const entity of zone.entities) {
+        if (
+          st.zoneId === 'player_estate' &&
+          ((entity.id === 'estate_bed' && !p.estateUpgrades?.canopy_bed) ||
+            (entity.id === 'estate_mannequin' &&
+              !p.estateUpgrades?.armory_mannequin) ||
+            ((entity.id === 'estate_anvil' ||
+              entity.id === 'estate_alchemy' ||
+              entity.id === 'estate_hearth') &&
+              !p.estateUpgrades?.artisan_workshop))
+        ) {
+          continue;
+        }
         const d = Math.hypot(
           st.x - entity.tx * TILE_SIZE,
           st.y - entity.ty * TILE_SIZE
@@ -2014,7 +2091,25 @@ export function GameWorldCanvas({
 
         const renderables: Renderable[] = [
           ...ySortedTiles,
-          ...zone.entities.map((entity) => ({
+          ...zone.entities
+            .filter((entity) => {
+              if (zone.id !== 'player_estate') return true;
+              if (entity.id === 'estate_bed') {
+                return Boolean(p.estateUpgrades?.canopy_bed);
+              }
+              if (entity.id === 'estate_mannequin') {
+                return Boolean(p.estateUpgrades?.armory_mannequin);
+              }
+              if (
+                entity.id === 'estate_anvil' ||
+                entity.id === 'estate_alchemy' ||
+                entity.id === 'estate_hearth'
+              ) {
+                return Boolean(p.estateUpgrades?.artisan_workshop);
+              }
+              return true;
+            })
+            .map((entity) => ({
             kind: 'entity' as const,
             y:
               entity.kind === 'tree'
@@ -2112,6 +2207,20 @@ export function GameWorldCanvas({
                 ctx.textBaseline = 'middle';
                 ctx.fillText(mark, ex, badgeY - 1);
               }
+              } else if (item.entity.kind === 'estate_door') {
+              const ex = Math.round(item.entity.tx * TILE_SIZE);
+              const ey = Math.round(item.entity.ty * TILE_SIZE);
+              drawPlayerEstateExterior(
+                ctx,
+                ex,
+                ey,
+                zone.id,
+                now,
+                Boolean(p.estateOwned),
+                p.playerName ?? 'Traveler',
+                p.worldHour >= 17 || p.worldHour < 6 || zone.id === 'nocturnia',
+                item.entity.id === nearestId
+              );
             } else {
               drawEntity(
                 ctx,
@@ -2306,73 +2415,277 @@ export function GameWorldCanvas({
           }
         }
 
-        // Weather Particles (screen space)
-        if (p.weather === 'rain') {
+        // 1. Pooled Biome & Weather Particles (~48 max)
+        const h = p.worldHour;
+        const isNightHour = h >= 19 || h < 5;
+        const isDawnHour = h >= 5 && h < 6;
+        const isDuskHour = h >= 17 && h < 19;
+
+        const wantRain = p.weather === 'rain' || zone.id === 'shadowport';
+        const wantAsh =
+          p.weather === 'ashfall' ||
+          zone.id === 'scorched_crags' ||
+          zone.id === 'ignis_abyss';
+        const wantPetals = zone.id === 'sylvanreach';
+        const wantFireflies =
+          isNightHour &&
+          (zone.id === 'ashford_outskirts' ||
+            zone.id === 'whispering_woods' ||
+            zone.id === 'sylvanreach');
+
+        const maxParticles = 48;
+        if (
+          (wantRain || wantAsh || wantPetals || wantFireflies) &&
+          st.biomeParticles.length < maxParticles
+        ) {
+          const spawnCount = wantRain ? 3 : 1;
+          for (let s = 0; s < spawnCount; s++) {
+            if (st.biomeParticles.length >= maxParticles) break;
+            let kind: BiomeParticle['kind'] = 'firefly';
+            let vx = (Math.random() - 0.5) * 14;
+            let vy = (Math.random() - 0.5) * 10;
+            let color = '#D9FF66';
+            let maxLife = 2.6 + Math.random() * 2.0;
+
+            if (wantRain) {
+              kind = 'rain';
+              vx = -38;
+              vy = 210 + Math.random() * 60;
+              color = 'rgba(195, 218, 240, 0.52)';
+              maxLife = 0.7 + Math.random() * 0.4;
+            } else if (wantAsh) {
+              const isEmber =
+                zone.id === 'ignis_abyss' ? Math.random() < 0.45 : Math.random() < 0.25;
+              kind = isEmber ? 'ember' : 'ash';
+              vx = (Math.random() - 0.5) * 18 + 6;
+              vy = isEmber ? -(18 + Math.random() * 22) : 14 + Math.random() * 14;
+              color = isEmber
+                ? Math.random() < 0.5
+                  ? '#FF6B35'
+                  : '#F7D046'
+                : '#D4CCC0';
+              maxLife = 2.4 + Math.random() * 1.8;
+            } else if (wantPetals) {
+              kind = 'petal';
+              vx = 10 + Math.random() * 12;
+              vy = 10 + Math.random() * 12;
+              color =
+                Math.random() < 0.45
+                  ? '#96D463'
+                  : Math.random() < 0.75
+                    ? '#F49AC1'
+                    : '#F7D046';
+              maxLife = 2.8 + Math.random() * 2.0;
+            }
+
+            st.biomeParticles.push({
+              x: Math.random() * p.viewport.w,
+              y:
+                kind === 'ember'
+                  ? p.viewport.h * (0.4 + Math.random() * 0.6)
+                  : kind === 'rain' || kind === 'ash' || kind === 'petal'
+                    ? Math.random() * p.viewport.h * 0.4
+                    : Math.random() * p.viewport.h,
+              vx,
+              vy,
+              life: maxLife,
+              maxLife,
+              kind,
+              color,
+              phase: Math.random() * Math.PI * 2,
+            });
+          }
+        }
+
+        if (st.biomeParticles.length > 0) {
           ctx.save();
-          ctx.strokeStyle = 'rgba(195, 210, 225, 0.45)';
-          ctx.lineWidth = 1;
-          for (let i = 0; i < 42; i++) {
-            const rx = ((i * 73 + now * 0.25) % p.viewport.w);
-            const ry = ((i * 47 + now * 0.55) % p.viewport.h);
-            ctx.beginPath();
-            ctx.moveTo(rx, ry);
-            ctx.lineTo(rx - 4, ry + 10);
-            ctx.stroke();
+          for (let i = st.biomeParticles.length - 1; i >= 0; i--) {
+            const pt = st.biomeParticles[i];
+            pt.life -= dt;
+            if (pt.life <= 0) {
+              st.biomeParticles.splice(i, 1);
+              continue;
+            }
+            pt.x += (pt.vx + (pt.kind === 'petal' || pt.kind === 'ash' ? Math.sin(now / 450 + pt.phase) * 10 : 0)) * dt;
+            pt.y += pt.vy * dt;
+            if (pt.x < 0) pt.x += p.viewport.w;
+            if (pt.x > p.viewport.w) pt.x -= p.viewport.w;
+            if (pt.y > p.viewport.h && pt.kind !== 'rain') pt.y -= p.viewport.h;
+
+            if (pt.kind === 'rain') {
+              ctx.strokeStyle = pt.color;
+              ctx.lineWidth = 1;
+              ctx.beginPath();
+              ctx.moveTo(pt.x, pt.y);
+              ctx.lineTo(pt.x - 3, pt.y + 8);
+              ctx.stroke();
+              if (pt.life < 0.08) {
+                ctx.fillStyle = 'rgba(205, 228, 245, 0.55)';
+                ctx.fillRect(Math.round(pt.x - 3), Math.round(pt.y + 8), 3, 1);
+              }
+            } else if (pt.kind === 'firefly') {
+              const pulse = 0.35 + 0.65 * Math.abs(Math.sin(now / 380 + pt.phase));
+              ctx.globalAlpha = pulse;
+              ctx.fillStyle = pt.color;
+              ctx.fillRect(Math.round(pt.x), Math.round(pt.y), 2, 2);
+            } else {
+              ctx.globalAlpha = Math.min(0.85, (pt.life / pt.maxLife) * 0.9);
+              ctx.fillStyle = pt.color;
+              ctx.fillRect(Math.round(pt.x), Math.round(pt.y), 2, 2);
+            }
           }
           ctx.restore();
-        } else if (p.weather === 'ashfall') {
-          ctx.save();
-          for (let i = 0; i < 28; i++) {
-            const ax = ((i * 89 + now * 0.04 + Math.sin(now / 600 + i) * 14) % p.viewport.w);
-            const ay = ((i * 61 + now * 0.06) % p.viewport.h);
-            ctx.fillStyle = i % 5 === 0 ? 'rgba(217, 107, 39, 0.55)' : 'rgba(220, 212, 200, 0.45)';
-            ctx.fillRect(Math.round(ax), Math.round(ay), 2, 2);
-          }
-          ctx.restore();
-        } else if (p.weather === 'fog') {
+        }
+
+        if (p.weather === 'fog') {
           ctx.fillStyle = 'rgba(215, 210, 200, 0.16)';
           ctx.fillRect(0, 0, p.viewport.w, p.viewport.h);
         }
 
-        // Day/Night & Blood Moon Lighting Pass + Player Lantern Glow
-        const h = p.worldHour;
-        const isDuskOrDawn = (h >= 5 && h < 7) || (h >= 17 && h < 19);
-        const isNight = h >= 19 || h < 5;
+        // 2. Time-of-Day, Biome & Event Ambient Lighting Overlay
+        const isDungeon =
+          zone.id.startsWith('dungeon_') ||
+          zone.id === 'forgotten_crypt' ||
+          zone.id === 'abyssal_sanctum' ||
+          zone.id === 'ashford_sewers';
+        const isNocturnia = zone.id === 'nocturnia';
 
-        if (p.isBloodMoonNight) {
-          const pxScreen = st.x - camX;
-          const pyScreen = st.y - camY;
-          const grad = ctx.createRadialGradient(
-            pxScreen,
-            pyScreen,
-            24,
-            pxScreen,
-            pyScreen,
-            150
+        let ambientTint: string | null = null;
+        if (isDungeon) {
+          ambientTint = 'rgba(10, 10, 16, 0.55)';
+        } else if (isNocturnia) {
+          ambientTint = 'rgba(36, 16, 54, 0.36)';
+        } else if (p.isBloodMoonNight) {
+          ambientTint = 'rgba(130, 18, 28, 0.38)';
+        } else if (isNightHour) {
+          ambientTint = 'rgba(14, 22, 48, 0.48)';
+        } else if (isDawnHour) {
+          ambientTint = 'rgba(45, 38, 82, 0.24)';
+        } else if (isDuskHour) {
+          ambientTint = 'rgba(255, 145, 60, 0.16)';
+        }
+
+        if (ambientTint) {
+          ctx.fillStyle = ambientTint;
+          ctx.fillRect(0, 0, p.viewport.w, p.viewport.h);
+
+          // 3. Warm Radial Point Lights (Lanterns, Windows, Forges, Lava & Player Aura)
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+
+          const drawWarmLight = (
+            wx: number,
+            wy: number,
+            radius: number,
+            innerColor: string,
+            midColor: string
+          ) => {
+            const sx = wx - camX;
+            const sy = wy - camY;
+            if (
+              sx < -radius ||
+              sy < -radius ||
+              sx > p.viewport.w + radius ||
+              sy > p.viewport.h + radius
+            ) {
+              return;
+            }
+            const g = ctx.createRadialGradient(sx, sy, 4, sx, sy, radius);
+            g.addColorStop(0, innerColor);
+            g.addColorStop(0.5, midColor);
+            g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.arc(sx, sy, radius, 0, Math.PI * 2);
+            ctx.fill();
+          };
+
+          // Player Personal Light Aura (~3.5-tile radius, brighter with fire weapon or inside dungeons)
+          const hasFireWeapon = p.derivedStats.weaponEnchantment === 'fire';
+          const playerLightRadius = hasFireWeapon || isDungeon ? 124 : 112;
+          const playerInner =
+            hasFireWeapon || isDungeon
+              ? 'rgba(255, 179, 71, 0.34)'
+              : 'rgba(255, 179, 71, 0.25)';
+          drawWarmLight(
+            st.x,
+            st.y - st.z,
+            playerLightRadius,
+            playerInner,
+            'rgba(255, 107, 53, 0.09)'
           );
-          grad.addColorStop(0, 'rgba(255, 195, 140, 0.06)');
-          grad.addColorStop(1, 'rgba(95, 14, 24, 0.42)');
-          ctx.fillStyle = grad;
-          ctx.fillRect(0, 0, p.viewport.w, p.viewport.h);
-        } else if (isNight) {
-          const pxScreen = st.x - camX;
-          const pyScreen = st.y - camY;
-          const grad = ctx.createRadialGradient(
-            pxScreen,
-            pyScreen,
-            20,
-            pxScreen,
-            pyScreen,
-            145
-          );
-          grad.addColorStop(0, 'rgba(242, 180, 95, 0.08)');
-          grad.addColorStop(0.55, 'rgba(18, 22, 42, 0.36)');
-          grad.addColorStop(1, 'rgba(12, 15, 32, 0.58)');
-          ctx.fillStyle = grad;
-          ctx.fillRect(0, 0, p.viewport.w, p.viewport.h);
-        } else if (isDuskOrDawn) {
-          ctx.fillStyle = 'rgba(185, 100, 40, 0.14)';
-          ctx.fillRect(0, 0, p.viewport.w, p.viewport.h);
+
+          // Light-emitting props & street lanterns
+          for (const entity of zone.entities) {
+            if (entity.kind === 'estate_door') {
+              const ex = entity.tx * TILE_SIZE;
+              const ey = entity.ty * TILE_SIZE;
+              drawWarmLight(ex - 44, ey - 28, 50, 'rgba(255, 195, 95, 0.22)', 'rgba(255, 145, 60, 0.05)');
+              drawWarmLight(ex + 42, ey - 28, 50, 'rgba(255, 195, 95, 0.22)', 'rgba(255, 145, 60, 0.05)');
+              drawWarmLight(ex - 20, ey - 24, 56, 'rgba(255, 179, 71, 0.25)', 'rgba(255, 107, 53, 0.07)');
+            } else if (
+              entity.kind === 'anvil' ||
+              entity.kind === 'tavern' ||
+              entity.kind === 'alchemy_table' ||
+              entity.kind === 'blood_altar' ||
+              entity.kind === 'bounty_board' ||
+              entity.kind === 'overland_gate' ||
+              entity.kind === 'royal_quartermaster'
+            ) {
+              const rad = entity.kind === 'anvil' || entity.kind === 'tavern' ? 78 : 58;
+              drawWarmLight(
+                entity.tx * TILE_SIZE,
+                entity.ty * TILE_SIZE,
+                rad,
+                'rgba(255, 179, 71, 0.24)',
+                'rgba(255, 107, 53, 0.07)'
+              );
+            }
+          }
+
+          // Furnaces, lit building windows & lava channels in Ironhold / Ignis-Abyss
+          const isLavaZone = zone.id === 'ironhold' || zone.id === 'ignis_abyss';
+          for (let ty = startRow; ty <= endRow; ty++) {
+            for (let tx = startCol; tx <= endCol; tx++) {
+              const tile = zone.grid[ty]?.[tx];
+              if (tile === 'kiln') {
+                drawWarmLight(
+                  (tx + 0.5) * TILE_SIZE,
+                  (ty + 0.5) * TILE_SIZE,
+                  70,
+                  'rgba(255, 107, 53, 0.28)',
+                  'rgba(255, 179, 71, 0.08)'
+                );
+              } else if (
+                (isNightHour || isNocturnia) &&
+                (tile === 'tavern_door' ||
+                  ((tile === 'tavern_wall' || tile === 'warehouse_wall') &&
+                    (tx + ty) % 3 === 0))
+              ) {
+                drawWarmLight(
+                  (tx + 0.5) * TILE_SIZE,
+                  (ty + 0.5) * TILE_SIZE,
+                  42,
+                  'rgba(255, 195, 100, 0.18)',
+                  'rgba(255, 145, 60, 0.04)'
+                );
+              } else if (
+                isLavaZone &&
+                tile === 'water' &&
+                (tx + ty) % 2 === 0
+              ) {
+                drawWarmLight(
+                  (tx + 0.5) * TILE_SIZE,
+                  (ty + 0.5) * TILE_SIZE,
+                  56,
+                  'rgba(255, 107, 53, 0.22)',
+                  'rgba(255, 145, 60, 0.06)'
+                );
+              }
+            }
+          }
+
+          ctx.restore();
         }
       }
 

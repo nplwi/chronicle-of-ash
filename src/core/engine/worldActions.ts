@@ -165,10 +165,16 @@ export function applyWorldOutcome(
     slot.worldState.currentLocationId
   );
   const rawXpDelta = input.xpDelta ?? 0;
-  const effectiveXpDelta =
+  const buffXpMult = (slot.character.activeBuffs ?? []).reduce(
+    (m, b) => m * (b.xpMult ?? 1),
+    1
+  );
+  const baseXp =
     rawXpDelta > 0 && homelandActive && slot.character.race === 'human'
       ? Math.ceil(rawXpDelta * 1.15)
       : rawXpDelta;
+  const effectiveXpDelta =
+    baseXp > 0 ? Math.ceil(baseXp * buffXpMult) : baseXp;
   const rawGoldDelta = input.goldDelta ?? 0;
   const effectiveGoldDelta =
     rawGoldDelta > 0 &&

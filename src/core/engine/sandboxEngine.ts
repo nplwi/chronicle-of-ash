@@ -4,6 +4,8 @@ import type {
   CompanionRole,
   CompanionStance,
   CompanionState,
+  EquipmentSlot,
+  EstateUpgradeId,
   InventoryItem,
   PropertyState,
   SaveSlotData,
@@ -11,10 +13,49 @@ import type {
   WorldEventState,
 } from '../types/saveSlot';
 import { hasHomelandBlessing } from '../data/races';
-import { getInventoryWeight, mergeInventoryItem } from './worldActions';
+import { applyWorldOutcome, getInventoryWeight, mergeInventoryItem } from './worldActions';
 
 export const CHEST_DEED_PRICE = 150;
 export const STALL_DEED_PRICE = 200;
+export const ESTATE_DEED_PRICE = 250;
+
+export interface EstateUpgradeDef {
+  id: EstateUpgradeId;
+  name: string;
+  price: number;
+  description: string;
+}
+
+export const ESTATE_UPGRADES: EstateUpgradeDef[] = [
+  {
+    id: 'canopy_bed',
+    name: 'Royal Canopy Bed',
+    price: 350,
+    description:
+      'Restore 100% HP/MP/Stamina free, rest to Morning (07:00) or Night (20:00), and gain Well-Rested (+10% XP & +10% Max Stamina for 12h).',
+  },
+  {
+    id: 'armory_mannequin',
+    name: 'Armory Mannequin & Rack',
+    price: 500,
+    description:
+      'Save and one-click swap between 2 full 8-slot Equipment Loadout Presets (Loadout A & Loadout B).',
+  },
+  {
+    id: 'artisan_workshop',
+    name: 'Private Artisan Workshop',
+    price: 650,
+    description:
+      'Installs a private Anvil, Alchemy Table & Cooking Hearth with a +10% material-refund chance when crafting at home.',
+  },
+  {
+    id: 'family_vault',
+    name: 'Expanded Family Vault',
+    price: 400,
+    description:
+      'Expands shared vault capacity (120 slots) linked across all properties you own in any kingdom.',
+  },
+];
 
 export function getPropertyState(slot: SaveSlotData): PropertyState {
   return (
@@ -687,4 +728,155 @@ export function giftToCompanion(
     message,
     bondDelta: newBond - oldBond,
   };
+}
+
+export function buyEstateDeed(slot: SaveSlotData): SaveSlotData {
+  const prop = getPropertyState(slot);
+  const price = getPropertyDeedPrice(slot, ESTATE_DEED_PRICE);
+  if (prop.estateOwned || slot.inventory.gold < price) return slot;
+  return {
+    ...slot,
+    updatedAt: new Date().toISOString(),
+    inventory: {
+      ...slot.inventory,
+      gold: slot.inventory.gold - price,
+    },
+    property: {
+      ...prop,
+      estateOwned: true,
+      chestUnlocked: true,
+    },
+    chronicles: [
+      {
+        id: `chronicle-${slot.slotId}-estate-${Date.now()}`,
+        day: slot.worldState.day,
+        hour: slot.worldState.hour,
+        locationId: slot.worldState.currentLocationId,
+        category: 'milestone' as const,
+        text: `Purchased a Personal Estate Deed for ${price}g!`,
+      },
+      ...slot.chronicles,
+    ].slice(0, 100),
+  };
+}
+
+export function buyEstateUpgrade(
+  slot: SaveSlotData,
+  upgradeId: EstateUpgradeId
+): SaveSlotData {
+  const prop = getPropertyState(slot);
+  const def = ESTATE_UPGRADES.find((u) => u.id === upgradeId);
+  if (!def || prop.estateUpgrades?.[upgradeId] || slot.inventory.gold < def.price) {
+    return slot;
+  }
+  return {
+    ...slot,
+    updatedAt: new Date().toISOString(),
+    inventory: {
+      ...slot.inventory,
+      gold: slot.inventory.gold - def.price,
+    },
+    property: {
+      ...prop,
+      vaultCapacity: upgradeId === 'family_vault' ? 120 : (prop.vaultCapacity ?? 40),
+      estateUpgrades: {
+        ...(prop.estateUpgrades ?? {}),
+        [upgradeId]: true,
+      },
+    },
+    chronicles: [
+      {
+        id: `chronicle-${slot.slotId}-upg-${upgradeId}-${Date.now()}`,
+        day: slot.worldState.day,
+        hour: slot.worldState.hour,
+        locationId: 'player_estate',
+        category: 'milestone' as const,
+        text: `Installed ${def.name} in your Personal Estate (${def.price}g).`,
+      },
+      ...slot.chronicles,
+    ].slice(0, 100),
+  };
+}
+
+export function saveLoadoutPreset(
+  slot: SaveSlotData,
+  key: 'A' | 'B'
+): SaveSlotData {
+  const prop = getPropertyState(slot);
+  return {
+    ...slot,
+    updatedAt: new Date().toISOString(),
+    property: {
+      ...prop,
+      loadouts: {
+        ...(prop.loadouts ?? {}),
+        [key]: { ...slot.inventory.equipped },
+      },
+    },
+  };
+}
+
+export function equipLoadoutPreset(
+  slot: SaveSlotData,
+  key: 'A' | 'B'
+): SaveSlotData {
+  const prop = getPropertyState(slot);
+  const preset = prop.loadouts?.[key];
+  if (!preset) return slot;
+  const itemIds = new Set(slot.inventory.items.map((i) => i.id));
+  const nextEquipped = { ...slot.inventory.equipped };
+  for (const eqSlot of Object.keys(nextEquipped) as EquipmentSlot[]) {
+    const id = preset[eqSlot] ?? null;
+    nextEquipped[eqSlot] = id && itemIds.has(id) ? id : null;
+  }
+  return {
+    ...slot,
+    updatedAt: new Date().toISOString(),
+    inventory: {
+      ...slot.inventory,
+      equipped: nextEquipped,
+    },
+  };
+}
+
+export function restInCanopyBed(
+  slot: SaveSlotData,
+  target: 'morning' | 'night'
+): SaveSlotData {
+  const targetHour = target === 'morning' ? 7 : 20;
+  const curHour = slot.worldState.hour;
+  const hoursCost =
+    targetHour > curHour ? targetHour - curHour : 24 - curHour + targetHour;
+
+  let next = applyWorldOutcome(slot, {
+    hoursCost,
+    hpDelta: slot.character.vitals.maxHp,
+    mpDelta: slot.character.vitals.maxMp,
+    staminaDelta: slot.character.vitals.maxStamina,
+    hungerDelta: -8,
+    category: 'travel',
+    chronicleText: `Slept in the Royal Canopy Bed until ${target === 'morning' ? '07:00 Morning' : '20:00 Night'} (Well-Rested +10% XP & Stamina).`,
+  });
+
+  const existingBuffs = (next.character.activeBuffs ?? []).filter(
+    (b) => b.id !== 'well_rested'
+  );
+  next = {
+    ...next,
+    character: {
+      ...next.character,
+      activeBuffs: [
+        ...existingBuffs,
+        {
+          id: 'well_rested',
+          name: 'Well-Rested',
+          remainingHours: 12,
+          xpMult: 1.1,
+          maxStaminaPct: 10,
+          description: '+10% XP Gain & +10% Max Stamina for 12h',
+        },
+      ],
+    },
+  };
+  return next;
 }

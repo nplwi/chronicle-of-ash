@@ -9,6 +9,7 @@ import {
   applyWorldOutcome,
   consumeTemplateItems,
   getInventoryWeight,
+  mergeInventoryItem,
 } from './worldActions';
 
 export type StationKind = 'anvil' | 'alchemy_table';
@@ -411,6 +412,29 @@ export function craftRecipe(
   const currentWeight = getInventoryWeight(current.inventory.items);
   if (currentWeight + tpl.weight > current.inventory.maxWeight) {
     return slot;
+  }
+
+  // Private Artisan Workshop (+10% material-refund chance when crafting at home)
+  if (
+    slot.worldState.currentLocationId === 'player_estate' &&
+    slot.property?.estateUpgrades?.artisan_workshop &&
+    recipe.ingredients.length > 0 &&
+    Math.random() < 0.1
+  ) {
+    const refundTpl = ITEM_TEMPLATES[recipe.ingredients[0].templateId];
+    if (refundTpl) {
+      current = {
+        ...current,
+        inventory: {
+          ...current.inventory,
+          items: mergeInventoryItem(
+            current.inventory.items,
+            { ...refundTpl, quantity: 1 },
+            current.slotId
+          ),
+        },
+      };
+    }
   }
 
   const quality = rollQualityTier(

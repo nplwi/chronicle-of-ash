@@ -27,6 +27,7 @@ export interface DerivedStats {
   hasShield: boolean;
   bodyArmorTier: BodyArmorTier;
   staminaRegenBonus: number;
+  bonusMaxStamina: number;
   companionMpRegenMult: number;
   hasHomelandBlessing: boolean;
   homelandTitle: string | null;
@@ -140,6 +141,13 @@ export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
   const staminaRegenBonus =
     buffs.reduce((acc, b) => acc + (b.staminaRegenBonus ?? 0), 0) +
     (homelandBlessing && race === 'human' ? 3 : 0);
+  const maxStaminaPct = buffs.reduce(
+    (acc, b) => acc + (b.maxStaminaPct ?? 0),
+    0
+  );
+  const bonusMaxStamina = Math.round(
+    (slot.character.vitals.maxStamina * maxStaminaPct) / 100
+  );
 
   const companions = slot.companions ?? [];
   const hasBramAura = companions.some(
@@ -294,6 +302,7 @@ export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
     hasShield,
     bodyArmorTier,
     staminaRegenBonus,
+    bonusMaxStamina,
     companionMpRegenMult,
     hasHomelandBlessing: homelandBlessing,
     homelandTitle: homelandBlessing ? (homelandKingdom?.boonTitle ?? null) : null,

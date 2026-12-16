@@ -78,7 +78,13 @@ export type EntityKind =
   | 'jail_door'
   | 'companion'
   | 'citizen'
-  | 'racial_quest_npc';
+  | 'racial_quest_npc'
+  | 'estate_door'
+  | 'estate_exit'
+  | 'estate_blueprint'
+  | 'estate_bed'
+  | 'estate_mannequin'
+  | 'estate_hearth';
 
 export interface WorldEntity {
   id: string;

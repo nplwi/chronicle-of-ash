@@ -83,6 +83,8 @@ export interface ActiveBuff {
   defenseBonus?: number;
   critPctBonus?: number;
   damageBonus?: number;
+  xpMult?: number;
+  maxStaminaPct?: number;
   description: string;
 }
 
@@ -228,11 +230,29 @@ export interface StallListing {
   listedDay: number;
 }
 
+export type EstateUpgradeId =
+  | 'canopy_bed'
+  | 'armory_mannequin'
+  | 'artisan_workshop'
+  | 'family_vault';
+
+export type EquipmentLoadoutPreset = Partial<
+  Record<EquipmentSlot, string | null>
+>;
+
 export interface PropertyState {
   chestUnlocked: boolean;
   chestItems: InventoryItem[];
   stallOwned: boolean;
   stallListings: StallListing[];
+  estateOwned?: boolean;
+  estateUpgrades?: Partial<Record<EstateUpgradeId, boolean>>;
+  estateReturnZone?: { zoneId: string; tx: number; ty: number } | null;
+  loadouts?: {
+    A?: EquipmentLoadoutPreset;
+    B?: EquipmentLoadoutPreset;
+  };
+  vaultCapacity?: number;
 }
 
 export type CompanionRole = 'shieldbearer' | 'archer' | 'mage' | 'berserker';

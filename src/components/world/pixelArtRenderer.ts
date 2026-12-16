@@ -1,3 +1,4 @@
+import type { RaceId } from '../../core/types/saveSlot';
 import {
   drawChibiCompanion,
   drawChibiGuard,
@@ -96,9 +97,10 @@ export function drawTownGuard(
   y: number,
   hasTorch: boolean,
   hostile: boolean,
-  timeMs: number
+  timeMs: number,
+  race: RaceId = 'human'
 ) {
-  drawChibiGuard(ctx, x, y, hasTorch, hostile, timeMs);
+  drawChibiGuard(ctx, x, y, hasTorch, hostile, timeMs, race);
 }
 
 export function drawCompanion(

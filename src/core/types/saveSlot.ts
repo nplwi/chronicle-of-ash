@@ -66,10 +66,13 @@ export interface CharacterState {
   reputation: ReputationState;
   laborCounts?: Partial<Record<LaborKind, number>>;
   trainingQuests?: Record<string, TrainingQuestProgress>;
+  racialQuests?: Record<string, RacialQuestProgress>;
   monsterKills?: number;
   hotbar?: (string | null)[];
   skillHotbar?: (string | null)[];
   activeBuffs?: ActiveBuff[];
+  capeColor?: string;
+  hairColor?: string;
 }
 
 export interface ActiveBuff {
@@ -81,6 +84,15 @@ export interface ActiveBuff {
   critPctBonus?: number;
   damageBonus?: number;
   description: string;
+}
+
+export interface RacialQuestProgress {
+  questId: string;
+  stage: number;
+  kills: number;
+  crafts: number;
+  dungeonClears: number;
+  completed: boolean;
 }
 
 export type EquipmentSlot =

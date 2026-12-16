@@ -1,6 +1,7 @@
 import { sfxEngine } from '../audio/sfxEngine';
 import type { ItemTemplate } from '../data/items';
 import type { LocationAction } from '../data/locations';
+import { hasHomelandBlessing } from '../data/races';
 import { SKILL_BY_ID } from '../data/skills';
 import { MEAL_BUFF_MAP } from './cookingEngine';
 import { processDailySandboxTick } from './sandboxEngine';
@@ -159,8 +160,25 @@ export function applyWorldOutcome(
     hoursCost
   );
 
+  const homelandActive = hasHomelandBlessing(
+    slot.character.race,
+    slot.worldState.currentLocationId
+  );
+  const rawXpDelta = input.xpDelta ?? 0;
+  const effectiveXpDelta =
+    rawXpDelta > 0 && homelandActive && slot.character.race === 'human'
+      ? Math.ceil(rawXpDelta * 1.15)
+      : rawXpDelta;
+  const rawGoldDelta = input.goldDelta ?? 0;
+  const effectiveGoldDelta =
+    rawGoldDelta > 0 &&
+    homelandActive &&
+    (slot.character.race === 'ogre' || slot.character.race === 'goblin')
+      ? Math.ceil(rawGoldDelta * 1.15)
+      : rawGoldDelta;
+
   let level = slot.character.level;
-  let xp = slot.character.xp + (input.xpDelta ?? 0);
+  let xp = slot.character.xp + effectiveXpDelta;
   let statPoints = slot.character.statPoints;
   let skillPoints = slot.character.skillPoints;
   let maxHp = slot.character.vitals.maxHp;
@@ -382,7 +400,7 @@ export function applyWorldOutcome(
     },
     inventory: {
       ...slot.inventory,
-      gold: Math.max(0, slot.inventory.gold + (input.goldDelta ?? 0)),
+      gold: Math.max(0, slot.inventory.gold + effectiveGoldDelta),
       items: nextItems,
     },
     chronicles: [...extraChronicles, mainEntry, ...slot.chronicles].slice(
@@ -951,6 +969,14 @@ export function applyCombatVictory(
       character: {
         ...current.character,
         monsterKills: (current.character.monsterKills ?? 0) + 1,
+        racialQuests: Object.fromEntries(
+          Object.entries(current.character.racialQuests ?? {}).map(
+            ([qid, prog]) => [
+              qid,
+              prog.completed ? prog : { ...prog, kills: prog.kills + 1 },
+            ]
+          )
+        ),
       },
     },
     {
@@ -962,6 +988,23 @@ export function applyCombatVictory(
     }
   );
   return updated;
+}
+
+export function incrementRacialQuestCrafts(slot: SaveSlotData): SaveSlotData {
+  const existing = slot.character.racialQuests;
+  if (!existing || Object.keys(existing).length === 0) return slot;
+  return {
+    ...slot,
+    character: {
+      ...slot.character,
+      racialQuests: Object.fromEntries(
+        Object.entries(existing).map(([qid, prog]) => [
+          qid,
+          prog.completed ? prog : { ...prog, crafts: prog.crafts + 1 },
+        ])
+      ),
+    },
+  };
 }
 
 export function applyPlayerDefeat(slot: SaveSlotData): SaveSlotData {

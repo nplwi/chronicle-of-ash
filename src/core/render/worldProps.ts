@@ -525,6 +525,17 @@ export function drawWorldProp(
     for (let i = -8; i <= 6; i += 4) {
       ctx.fillRect(cx + i, cy - 6, 2, 12);
     }
+  } else if (entity.kind === 'royal_quartermaster') {
+    // Regal brass-trimmed quartermaster banner & armor rack
+    ctx.fillStyle = '#241C18';
+    ctx.fillRect(cx - 12, cy - 18, 24, 24);
+    ctx.fillStyle = '#6E1A26';
+    ctx.fillRect(cx - 11, cy - 17, 22, 22);
+    ctx.fillStyle = '#D49B4B';
+    ctx.fillRect(cx - 11, cy - 17, 22, 3);
+    ctx.fillRect(cx - 4, cy - 11, 8, 8);
+    ctx.fillStyle = '#FFFDF5';
+    ctx.fillRect(cx - 2, cy - 9, 4, 4);
   }
 
   if (isHighlighted) {

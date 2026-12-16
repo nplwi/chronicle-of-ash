@@ -5,6 +5,7 @@ import {
   CloudFog,
   CloudRain,
   Coins,
+  Crown,
   Flame,
   Heart,
   HelpCircle,
@@ -266,7 +267,14 @@ export function GameHud({ slot }: GameHudProps) {
         addItem: { ...ITEM_TEMPLATES.timber, quantity: qty },
       });
     } else if (entity.kind === 'ore') {
-      const qty = equippedTool === 'pickaxe' ? 2 : 1;
+      const baseQty = equippedTool === 'pickaxe' ? 2 : 1;
+      const dwarfMiningBonus =
+        derivedStats.hasHomelandBlessing &&
+        (character.race === 'dwarf' || character.race === 'golem') &&
+        Math.random() < 0.4
+          ? 1
+          : 0;
+      const qty = baseQty + dwarfMiningBonus;
       void applyOutcome({
         staminaDelta: -5,
         hungerDelta: -2,
@@ -401,9 +409,12 @@ export function GameHud({ slot }: GameHudProps) {
       <GameWorldCanvas
         zoneId={worldState.currentLocationId}
         race={character.race}
+        capeColor={character.capeColor}
+        hairColor={character.hairColor}
         equippedTool={equippedTool}
         derivedStats={derivedStats}
         skills={character.skills}
+        racialQuests={character.racialQuests}
         intStat={character.stats.int}
         vitStat={character.stats.vit}
         dexStat={character.stats.dex}
@@ -639,12 +650,22 @@ export function GameHud({ slot }: GameHudProps) {
               derivedStats.isOverburdened ||
               derivedStats.isVampireDaylight ||
               derivedStats.isVampireNight ||
+              derivedStats.hasHomelandBlessing ||
               isSneaking ||
               (character.reputation.wantedHeat ?? 0) >= 15 ||
               character.reputation.infamy >= 10 ||
               character.reputation.outlawStatus ||
               (character.activeBuffs?.length ?? 0) > 0) && (
               <div className="mt-2 flex flex-wrap gap-1">
+                {derivedStats.hasHomelandBlessing && (
+                  <span
+                    title={`${derivedStats.homelandTitle ?? 'Homeland Blessing'}: ${derivedStats.homelandDescription ?? ''}`}
+                    className="inline-flex items-center gap-1 border border-[#C99E4C] bg-gradient-to-r from-[#A67C37] to-[#C99E4C] px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-[#1E1B18] shadow-sm"
+                  >
+                    <Crown className="h-2.5 w-2.5" />
+                    Homeland Blessing
+                  </span>
+                )}
                 {((character.reputation.wantedHeat ?? 0) >= 15 ||
                   character.reputation.infamy >= 10) && (
                   <span className="border border-[#8B2635] bg-[#8B2635] px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-[#F4EFE6]">
@@ -1224,6 +1245,7 @@ export function GameHud({ slot }: GameHudProps) {
         <RegionMapModal
           isOpen={mapOpen}
           currentZoneId={worldState.currentLocationId}
+          playerRace={character.race}
           bounties={slot.bounties}
           onClose={() => setMapOpen(false)}
         />

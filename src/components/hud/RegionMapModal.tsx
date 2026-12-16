@@ -1,10 +1,15 @@
-import { Compass, Map as MapIcon, Skull, X } from 'lucide-react';
-import type { BountyContract } from '../../core/types/saveSlot';
+import { Compass, Crown, Map as MapIcon, Skull, X } from 'lucide-react';
+import {
+  hasHomelandBlessing,
+  KINGDOM_SOVEREIGNTY,
+} from '../../core/data/races';
+import type { BountyContract, RaceId } from '../../core/types/saveSlot';
 import { WORLD_ZONES } from '../../core/world/zones';
 
 interface RegionMapModalProps {
   isOpen: boolean;
   currentZoneId: string;
+  playerRace?: RaceId;
   bounties?: BountyContract[];
   onClose: () => void;
 }
@@ -35,17 +40,20 @@ interface MapNode {
 }
 
 const CARTOGRAPHY_NODES: MapNode[] = [
-  { id: 'ironhold', name: 'Ironhold', sub: 'Dwarven Peaks', x: 140, y: 52, kind: 'settlement' },
-  { id: 'ashford_outskirts', name: 'Ashford', sub: 'Border Town', x: 140, y: 155, kind: 'settlement' },
-  { id: 'town_jail', name: 'Town Jail', sub: 'Sub-Keep', x: 64, y: 120, kind: 'jail' },
-  { id: 'sylvanreach', name: 'Sylvanreach', sub: 'Elven Canopy', x: 245, y: 80, kind: 'settlement' },
-  { id: 'shadowport', name: 'Shadowport', sub: 'Smuggler Harbor', x: 140, y: 266, kind: 'settlement' },
-  { id: 'ashford_sewers', name: 'Ashford Sewers', sub: 'Lv. 1–5', x: 215, y: 205, kind: 'wilds' },
-  { id: 'whispering_woods', name: 'Whispering Woods', sub: 'Lv. 5–15', x: 285, y: 155, kind: 'wilds' },
-  { id: 'forgotten_crypt', name: 'Forgotten Crypt', sub: '5-Floor Dungeon', x: 300, y: 102, kind: 'dungeon' },
-  { id: 'scorched_crags', name: 'Scorched Crags', sub: 'Lv. 15–30', x: 375, y: 195, kind: 'wilds' },
-  { id: 'abyssal_sanctum', name: 'Abyssal Sanctum', sub: '5-Floor Dungeon', x: 392, y: 132, kind: 'dungeon' },
-  { id: 'abyssal_rift', name: 'Abyssal Rift', sub: 'Lv. 30+', x: 405, y: 266, kind: 'wilds' },
+  { id: 'ironhold', name: 'Ironhold', sub: 'Dwarf · Golem', x: 140, y: 46, kind: 'settlement' },
+  { id: 'ashford_outskirts', name: 'Ashford', sub: 'Human Kingdom', x: 140, y: 155, kind: 'settlement' },
+  { id: 'town_jail', name: 'Town Jail', sub: 'Sub-Keep', x: 56, y: 120, kind: 'jail' },
+  { id: 'sylvanreach', name: 'Sylvanreach', sub: 'Elven Court', x: 225, y: 66, kind: 'settlement' },
+  { id: 'nocturnia', name: 'Nocturnia', sub: 'Vampire · Undead', x: 270, y: 46, kind: 'settlement' },
+  { id: 'shadowport', name: 'Shadowport', sub: 'Free Harbor', x: 140, y: 268, kind: 'settlement' },
+  { id: 'ashford_sewers', name: 'Ashford Sewers', sub: 'Lv. 1–5', x: 205, y: 198, kind: 'wilds' },
+  { id: 'whispering_woods', name: 'Whispering Woods', sub: 'Lv. 5–15', x: 275, y: 145, kind: 'wilds' },
+  { id: 'forgotten_crypt', name: 'Forgotten Crypt', sub: '5-Floor Dungeon', x: 325, y: 92, kind: 'dungeon' },
+  { id: 'scorched_crags', name: 'Scorched Crags', sub: 'Lv. 15–30', x: 375, y: 162, kind: 'wilds' },
+  { id: 'grog_krag', name: 'Grog-Krag', sub: 'Ogre · Goblin', x: 365, y: 245, kind: 'settlement' },
+  { id: 'abyssal_sanctum', name: 'Abyssal Sanctum', sub: '5-Floor Dungeon', x: 400, y: 95, kind: 'dungeon' },
+  { id: 'abyssal_rift', name: 'Abyssal Rift', sub: 'Lv. 30+', x: 418, y: 198, kind: 'wilds' },
+  { id: 'ignis_abyss', name: 'Ignis Citadel', sub: 'Archdemon · Minotaur', x: 412, y: 272, kind: 'settlement' },
 ];
 
 const CARTOGRAPHY_ROADS: [string, string][] = [
@@ -56,15 +64,20 @@ const CARTOGRAPHY_ROADS: [string, string][] = [
   ['ashford_outskirts', 'ashford_sewers'],
   ['ashford_outskirts', 'whispering_woods'],
   ['ashford_sewers', 'whispering_woods'],
+  ['whispering_woods', 'nocturnia'],
   ['whispering_woods', 'forgotten_crypt'],
   ['whispering_woods', 'scorched_crags'],
+  ['scorched_crags', 'grog_krag'],
   ['scorched_crags', 'abyssal_sanctum'],
   ['scorched_crags', 'abyssal_rift'],
+  ['abyssal_rift', 'ignis_abyss'],
+  ['grog_krag', 'shadowport'],
 ];
 
 export function RegionMapModal({
   isOpen,
   currentZoneId,
+  playerRace,
   bounties = [],
   onClose,
 }: RegionMapModalProps) {
@@ -187,7 +200,7 @@ export function RegionMapModal({
           {/* Right: Hand-Drawn Medieval Parchment Cartography Map */}
           <div className="lg:col-span-7">
             <h3 className="mb-2 flex items-center justify-between font-display text-xs font-bold uppercase tracking-wider text-[#5C5346]">
-              <span>Regional Cartography (9 Zones &amp; 2 Dungeons)</span>
+              <span>Regional Cartography (6 Kingdoms &amp; Shadowport)</span>
               {activeBountyZones.size > 0 && (
                 <span className="inline-flex items-center gap-1 font-mono text-[10px] text-[#8B2635]">
                   <Skull className="h-3 w-3" /> Active Bounty Marked
@@ -298,6 +311,9 @@ export function RegionMapModal({
                 {CARTOGRAPHY_NODES.map((node) => {
                   const isCurrent = node.id === normalizedZoneId;
                   const hasBounty = activeBountyZones.has(node.id);
+                  const isHomeland = Boolean(
+                    playerRace && hasHomelandBlessing(playerRace, node.id)
+                  );
                   const fill =
                     node.kind === 'settlement'
                       ? '#A67C37'
@@ -309,9 +325,17 @@ export function RegionMapModal({
 
                   return (
                     <g key={node.id} transform={`translate(${node.x}, ${node.y})`}>
+                      {isHomeland && (
+                        <circle
+                          r="10"
+                          fill="rgba(247, 208, 70, 0.25)"
+                          stroke="#C99E4C"
+                          strokeWidth="1.5"
+                        />
+                      )}
                       {isCurrent && (
                         <circle
-                          r="12"
+                          r="13"
                           fill="none"
                           stroke="#8B2635"
                           strokeWidth="2"
@@ -329,7 +353,7 @@ export function RegionMapModal({
                       <circle
                         r={node.kind === 'settlement' ? 6 : 4.5}
                         fill={isCurrent ? '#8B2635' : fill}
-                        stroke="#1E1B18"
+                        stroke={isHomeland ? '#F7D046' : '#1E1B18'}
                         strokeWidth="1.5"
                       />
                       <text
@@ -340,14 +364,15 @@ export function RegionMapModal({
                         fontWeight="bold"
                         fill="#1E1B18"
                       >
-                        {node.name}
+                        {isHomeland ? `★ ${node.name}` : node.name}
                       </text>
                       <text
                         x="0"
                         y={node.kind === 'settlement' ? 24 : 22}
                         textAnchor="middle"
                         fontSize="7"
-                        fill="#5C5346"
+                        fill={isHomeland ? '#8B2635' : '#5C5346'}
+                        fontWeight={isHomeland ? 'bold' : 'normal'}
                       >
                         {node.sub}
                       </text>
@@ -355,6 +380,39 @@ export function RegionMapModal({
                   );
                 })}
               </svg>
+            </div>
+
+            {/* 6 Kingdoms Sovereignty & Overland Route Legend */}
+            <div className="mt-2.5 grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+              {Object.values(KINGDOM_SOVEREIGNTY).map((k) => {
+                const isHomeland = Boolean(
+                  playerRace && hasHomelandBlessing(playerRace, k.locationId)
+                );
+                const isHere = normalizedZoneId === k.locationId;
+                return (
+                  <div
+                    key={k.locationId}
+                    className={`border px-2 py-1 text-[10px] ${
+                      isHomeland
+                        ? 'border-[#C99E4C] bg-[#F7D046]/20'
+                        : 'border-[#C8BFA8] bg-[#EAE2D3]/70'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1 font-bold text-[#1E1B18]">
+                      <span className="truncate">{k.kingdomName}</span>
+                      {isHomeland && (
+                        <Crown className="h-3 w-3 shrink-0 text-[#A67C37]" />
+                      )}
+                    </div>
+                    <div className="truncate font-mono text-[9px] text-[#5C5346]">
+                      {k.isNeutralFreeHarbor
+                        ? 'Neutral Free Harbor'
+                        : `Kin: ${k.rulingRaces.join(', ').toUpperCase()}`}
+                      {isHere ? ' · HERE' : ''}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>

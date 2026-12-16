@@ -13,8 +13,10 @@ import {
 } from '../../core/engine/craftingEngine';
 import {
   buyFromCityMarket,
+  buyFromRoyalQuartermaster,
   clearOutlawBounty,
   ensureCityMarket,
+  getEffectiveKingdomReputation,
   getLawfulRaceMarkupPct,
   isPlayerDisguised,
   sellToCityMarket,
@@ -31,6 +33,7 @@ import {
   depositToChest,
   dismissCompanion,
   ensureBounties,
+  getPropertyDeedPrice,
   getPropertyState,
   giftToCompanion,
   HIREABLE_COMPANIONS,
@@ -40,13 +43,26 @@ import {
   withdrawFromChest,
 } from '../../core/engine/sandboxEngine';
 import {
+  getKingdomSovereignty,
+  hasHomelandBlessing,
+} from '../../core/data/races';
+import { KINGDOM_CITIZENS } from '../../core/world/kingdomCitizens';
+import {
   consumeTemplateItems,
   formatGold,
   getInventoryWeight,
   grantSkill,
+  incrementRacialQuestCrafts,
   mergeInventoryItem,
   type WorldOutcomeInput,
 } from '../../core/engine/worldActions';
+import {
+  acceptRacialQuest,
+  advanceOrCompleteRacialQuest,
+  getRacialQuestProgress,
+  isQuestStageReady,
+  RACIAL_QUEST_BY_NPC_ID,
+} from '../../core/data/quests';
 import type { RaceId, SaveSlotData, ToolKind } from '../../core/types/saveSlot';
 import type { WorldEntity } from '../../core/world/ashfordMap';
 import {
@@ -137,6 +153,9 @@ export function InteractionModal({
   const stamina = character.vitals.stamina;
   const currentWeight = getInventoryWeight(inventory.items);
   const currentCityId = worldState.currentLocationId;
+  const homelandActive = hasHomelandBlessing(character.race, currentCityId);
+  const chestDeedPrice = getPropertyDeedPrice(slot, CHEST_DEED_PRICE);
+  const stallDeedPrice = getPropertyDeedPrice(slot, STALL_DEED_PRICE);
   const raceMarkupPct = getLawfulRaceMarkupPct(slot, currentCityId);
   const disguised = isPlayerDisguised(slot);
 
@@ -144,7 +163,10 @@ export function InteractionModal({
     Math.max(
       1,
       Math.round(
-        base * (1 - shopDiscountPct / 100) * (1 + raceMarkupPct / 100)
+        base *
+          (1 - shopDiscountPct / 100) *
+          (1 + raceMarkupPct / 100) *
+          (homelandActive ? 0.75 : 1)
       )
     );
 
@@ -665,14 +687,14 @@ export function InteractionModal({
                   </p>
                   <button
                     type="button"
-                    disabled={inventory.gold < CHEST_DEED_PRICE}
+                    disabled={inventory.gold < chestDeedPrice}
                     onClick={async () => {
                       sfxEngine.playCoin();
                       await onUpdateSlot((s) => buyStorageChestDeed(s));
                     }}
                     className="w-full border border-[#3A5A40] bg-[#3A5A40] px-4 py-2 text-xs font-semibold uppercase tracking-wider text-[#F4EFE6] hover:bg-[#2F4A34] disabled:opacity-45"
                   >
-                    Buy Storage Chest Deed ({CHEST_DEED_PRICE}g)
+                    Buy Storage Chest Deed ({chestDeedPrice}g{homelandActive ? ' · 50% Homeland' : ''})
                   </button>
                 </>
               ) : (
@@ -760,14 +782,14 @@ export function InteractionModal({
                   </p>
                   <button
                     type="button"
-                    disabled={inventory.gold < STALL_DEED_PRICE}
+                    disabled={inventory.gold < stallDeedPrice}
                     onClick={async () => {
                       sfxEngine.playCoin();
                       await onUpdateSlot((s) => buyPlayerStallDeed(s));
                     }}
                     className="w-full border border-[#3A5A40] bg-[#3A5A40] px-4 py-2 text-xs font-semibold uppercase tracking-wider text-[#F4EFE6] hover:bg-[#2F4A34] disabled:opacity-45"
                   >
-                    Buy Merchant Stall Deed ({STALL_DEED_PRICE}g)
+                    Buy Merchant Stall Deed ({stallDeedPrice}g{homelandActive ? ' · 50% Homeland' : ''})
                   </button>
                 </>
               ) : (
@@ -1066,7 +1088,9 @@ export function InteractionModal({
                                 title={enc.effect}
                                 onClick={() =>
                                   onUpdateSlot((s) =>
-                                    enchantItemWithCore(s, item.id, enc.kind)
+                                    incrementRacialQuestCrafts(
+                                      enchantItemWithCore(s, item.id, enc.kind)
+                                    )
                                   )
                                 }
                                 className="border border-[#A67C37] bg-[#F4EFE6] px-2 py-1 text-[10px] font-semibold hover:bg-[#8B2635] hover:text-[#F4EFE6] disabled:opacity-40"
@@ -1099,7 +1123,11 @@ export function InteractionModal({
                       key={rec.id}
                       type="button"
                       disabled={!canCraft}
-                      onClick={() => onUpdateSlot((s) => craftRecipe(s, rec))}
+                      onClick={() =>
+                        onUpdateSlot((s) =>
+                          incrementRacialQuestCrafts(craftRecipe(s, rec))
+                        )
+                      }
                       className="flex w-full items-center gap-2.5 border border-[#C8BFA8] bg-[#EAE2D3] px-3 py-2 text-left text-xs hover:border-[#A67C37] disabled:opacity-45"
                     >
                       {tpl && (
@@ -1144,7 +1172,9 @@ export function InteractionModal({
                         type="button"
                         disabled={stamina < 8}
                         onClick={() =>
-                          onUpdateSlot((s) => repairGearItem(s, item.id))
+                          onUpdateSlot((s) =>
+                            incrementRacialQuestCrafts(repairGearItem(s, item.id))
+                          )
                         }
                         className="flex w-full items-center justify-between border border-[#C8BFA8] bg-[#EAE2D3] px-3 py-1.5 text-xs hover:border-[#3A5A40]"
                       >
@@ -1788,34 +1818,41 @@ export function InteractionModal({
                   4h &middot; +40 STA &middot; +10 HP &middot; -8% Satiety
                 </div>
               </button>
-              <button
-                type="button"
-                disabled={inventory.gold < 10}
-                onClick={() =>
-                  runAndClose({
-                    hoursCost: 8,
-                    staminaDelta: character.vitals.maxStamina,
-                    hpDelta:
-                      character.race === 'golem' ? 0 : character.vitals.maxHp,
-                    hungerDelta: -15,
-                    goldDelta: -10,
-                    category: 'travel',
-                    chronicleText:
-                      character.race === 'golem'
-                        ? 'Stood motionless in a rented alcove for 8 hours (Golems must use Monster Cores to mend HP).'
-                        : 'Rented a warm tavern bed for 10g and slept for 8 hours.',
-                  })
-                }
-                className="w-full border border-[#3A5A40] bg-[#3A5A40] px-4 py-2 text-left text-xs text-[#F4EFE6] hover:bg-[#2F4A34] disabled:opacity-45"
-              >
-                <div className="flex justify-between font-semibold">
-                  <span>Rent Tavern Bed</span>
-                  <span className="font-mono">10g</span>
-                </div>
-                <div className="mt-0.5 font-mono text-[11px] text-[#EAE2D3]">
-                  8h &middot; Full Stamina{character.race === 'golem' ? '' : ' & HP'}
-                </div>
-              </button>
+              {(() => {
+                const bedCost = homelandActive ? 0 : 10;
+                return (
+                  <button
+                    type="button"
+                    disabled={inventory.gold < bedCost}
+                    onClick={() =>
+                      runAndClose({
+                        hoursCost: 8,
+                        staminaDelta: character.vitals.maxStamina,
+                        hpDelta:
+                          character.race === 'golem' ? 0 : character.vitals.maxHp,
+                        hungerDelta: -15,
+                        goldDelta: -bedCost,
+                        category: 'travel',
+                        chronicleText:
+                          character.race === 'golem'
+                            ? 'Stood motionless in a rented alcove for 8 hours (Golems must use Monster Cores to mend HP).'
+                            : homelandActive
+                              ? 'Rested free of charge in a homeland hearth bed for 8 hours.'
+                              : 'Rented a warm tavern bed for 10g and slept for 8 hours.',
+                      })
+                    }
+                    className="w-full border border-[#3A5A40] bg-[#3A5A40] px-4 py-2 text-left text-xs text-[#F4EFE6] hover:bg-[#2F4A34] disabled:opacity-45"
+                  >
+                    <div className="flex justify-between font-semibold">
+                      <span>{homelandActive ? 'Rest in Homeland Bed' : 'Rent Tavern Bed'}</span>
+                      <span className="font-mono">{homelandActive ? 'Free (Kin)' : '10g'}</span>
+                    </div>
+                    <div className="mt-0.5 font-mono text-[11px] text-[#EAE2D3]">
+                      8h &middot; Full Stamina{character.race === 'golem' ? '' : ' & HP'}
+                    </div>
+                  </button>
+                );
+              })()}
 
               {/* Hireable Tavern Companions */}
               <div className="border-t border-[#C8BFA8] pt-3">
@@ -2297,6 +2334,93 @@ export function InteractionModal({
             </button>
           )}
 
+          {entity.kind === 'royal_quartermaster' && (() => {
+            const kingdom = getKingdomSovereignty(currentCityId);
+            const isNative = homelandActive;
+            const rep = getEffectiveKingdomReputation(slot, currentCityId);
+            const hasAccess = isNative || rep >= 35;
+            if (!kingdom) return null;
+
+            return (
+              <div className="space-y-3">
+                <div className="border border-[#A67C37] bg-[#EAE2D3] p-3 text-xs">
+                  <div className="font-display text-sm font-bold text-[#1E1B18]">
+                    {kingdom.kingdomName} &mdash; Royal Armory
+                  </div>
+                  <p className="mt-1 text-[#5C5346]">
+                    Ruling Kin:{' '}
+                    <strong className="uppercase text-[#1E1B18]">
+                      {kingdom.rulingRaces.join(' / ')}
+                    </strong>{' '}
+                    &middot; Your Standing:{' '}
+                    <strong className="font-mono text-[#3A5A40]">
+                      {isNative ? 'Native Kin (Honored)' : `${rep} Rep`}
+                    </strong>
+                  </p>
+                </div>
+
+                {!hasAccess ? (
+                  <div className="border border-[#8B2635] bg-[#8B2635]/10 p-3 text-xs text-[#8B2635]">
+                    <strong>Restricted Royal Stock:</strong> Only{' '}
+                    {kingdom.rulingRaces.join(' or ')} kin or outsiders with{' '}
+                    <strong>Honored (35+)</strong> reputation in{' '}
+                    {kingdom.kingdomName} may requisition from this armory.
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {kingdom.royalStock.map((itemId) => {
+                      const tpl = ITEM_TEMPLATES[itemId];
+                      if (!tpl) return null;
+                      const baseCost = Math.max(25, (tpl.sellPrice ?? 20) * 2);
+                      const price = isNative
+                        ? Math.round(baseCost * 0.75)
+                        : baseCost;
+                      const tooHeavy =
+                        currentWeight + tpl.weight > inventory.maxWeight;
+                      return (
+                        <div
+                          key={itemId}
+                          className="flex items-center gap-2.5 border border-[#C8BFA8] bg-[#EAE2D3] px-3 py-2 text-xs"
+                        >
+                          <div className="flex h-8 w-8 shrink-0 items-center justify-center border border-[#7A5C29] bg-[#211812]">
+                            <ItemIconCanvas
+                              item={{ ...tpl, id: `royal-${itemId}`, quantity: 1 }}
+                              size={24}
+                            />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex justify-between font-semibold">
+                              <span>{tpl.name}</span>
+                              <span className="font-mono text-[#7A5C29]">
+                                {price}g
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-[#5C5346]">
+                              {tpl.description}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={inventory.gold < price || tooHeavy}
+                            onClick={() => {
+                              sfxEngine.playCoin();
+                              onUpdateSlot((s) =>
+                                buyFromRoyalQuartermaster(s, currentCityId, itemId)
+                              );
+                            }}
+                            className="shrink-0 border border-[#A67C37] bg-[#1E1B18] px-3 py-1.5 text-[11px] font-semibold text-[#F4EFE6] hover:bg-[#A67C37] hover:text-[#1E1B18] disabled:opacity-40"
+                          >
+                            Acquire
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
           {entity.kind === 'town_hall' && (
             <div className="space-y-3">
               <p className="text-xs text-[#5C5346]">
@@ -2345,6 +2469,176 @@ export function InteractionModal({
               )}
             </div>
           )}
+
+          {entity.kind === 'racial_quest_npc' && (() => {
+            const quest = RACIAL_QUEST_BY_NPC_ID[entity.id];
+            if (!quest) return null;
+            const progress = getRacialQuestProgress(slot, quest.id);
+            const isMatchingRace = character.race === quest.race;
+            const stageDef = progress ? quest.stages[progress.stage] : null;
+            const stageReady =
+              progress && isMatchingRace
+                ? isQuestStageReady(slot, quest, progress)
+                : false;
+            const heirloom = ITEM_TEMPLATES[quest.rewardItemId];
+
+            return (
+              <div className="space-y-3">
+                <div className="flex items-center gap-3 border border-[#C8BFA8] bg-[#EAE2D3] p-3">
+                  <div className="flex h-14 w-14 shrink-0 items-center justify-center border border-[#7A5C29] bg-[#211812]">
+                    <PlayerPortraitCanvas
+                      race={quest.race}
+                      bodyArmorTier="iron"
+                      equippedTool={null}
+                      hasShield={quest.race === 'human' || quest.race === 'golem'}
+                      weaponEnchantment={null}
+                      size={48}
+                    />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="font-display text-sm font-bold text-[#1E1B18]">
+                      {quest.npcName}
+                    </div>
+                    <div className="text-xs text-[#5C5346]">
+                      {quest.npcTitle} &middot;{' '}
+                      <span className="uppercase">{quest.race} Bloodline</span>
+                    </div>
+                    <div className="mt-0.5 font-mono text-[10px] font-bold text-[#8B2635]">
+                      {quest.questName}
+                    </div>
+                  </div>
+                </div>
+
+                {!isMatchingRace ? (
+                  <div className="border border-[#A67C37] bg-[#EAE2D3]/70 p-3 text-xs italic text-[#5C5346]">
+                    {quest.nonKinHint}
+                  </div>
+                ) : progress?.completed ? (
+                  <div className="border border-[#3A5A40] bg-[#3A5A40]/15 p-3 text-xs font-semibold text-[#3A5A40]">
+                    Bloodline Quest Completed! You bear the title &ldquo;
+                    {quest.rewardTitle}&rdquo;.
+                  </div>
+                ) : !progress ? (
+                  <>
+                    <p className="text-xs text-[#1E1B18]">{quest.loreIntro}</p>
+                    <div className="border border-[#C8BFA8] bg-[#EAE2D3]/60 p-2.5 text-[11px] text-[#5C5346]">
+                      <div>
+                        <strong>Stage 1:</strong> {quest.stages[0].description}
+                      </div>
+                      <div className="mt-1">
+                        <strong>Rewards:</strong> {quest.rewardGold}g,{' '}
+                        {quest.rewardXp} XP, +{quest.rewardRep} Kingdom Rep, Title{' '}
+                        <em>{quest.rewardTitle}</em>,{' '}
+                        <strong>{heirloom?.name ?? quest.rewardItemId}</strong>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sfxEngine.playCoin();
+                        onUpdateSlot((s) => acceptRacialQuest(s, quest.id));
+                      }}
+                      className="w-full border border-[#A67C37] bg-[#1E1B18] px-4 py-2 text-xs font-semibold uppercase tracking-wider text-[#F4EFE6] hover:bg-[#A67C37] hover:text-[#1E1B18]"
+                    >
+                      Accept Bloodline Quest
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <div className="border border-[#C8BFA8] bg-[#EAE2D3] p-3 text-xs">
+                      <div className="font-semibold text-[#1E1B18]">
+                        Stage {progress.stage + 1}/2: {stageDef?.title}
+                      </div>
+                      <p className="mt-1 text-[#5C5346]">
+                        {stageDef?.description}
+                      </p>
+                      <div className="mt-2 space-y-1 font-mono text-[11px] text-[#1E1B18]">
+                        {stageDef?.requiredKills && (
+                          <div>
+                            Kills: {Math.min(progress.kills, stageDef.requiredKills)}/
+                            {stageDef.requiredKills}
+                          </div>
+                        )}
+                        {stageDef?.requiredCrafts && (
+                          <div>
+                            Forges/Crafts:{' '}
+                            {Math.min(progress.crafts, stageDef.requiredCrafts)}/
+                            {stageDef.requiredCrafts}
+                          </div>
+                        )}
+                        {stageDef?.requiredItemId && stageDef.requiredItemQty && (
+                          <div>
+                            {ITEM_TEMPLATES[stageDef.requiredItemId]?.name ??
+                              stageDef.requiredItemId}
+                            :{' '}
+                            {Math.min(
+                              countTemplate(stageDef.requiredItemId),
+                              stageDef.requiredItemQty
+                            )}
+                            /{stageDef.requiredItemQty}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={!stageReady}
+                      onClick={() => {
+                        sfxEngine.playCoin();
+                        onUpdateSlot((s) =>
+                          advanceOrCompleteRacialQuest(s, quest.id)
+                        );
+                      }}
+                      className="w-full border border-[#3A5A40] bg-[#3A5A40] px-4 py-2 text-xs font-semibold uppercase tracking-wider text-[#F4EFE6] hover:bg-[#2F4A34] disabled:opacity-45"
+                    >
+                      {progress.stage >= quest.stages.length - 1
+                        ? `Claim Heirloom (${heirloom?.name ?? 'Reward'})`
+                        : 'Complete Stage 1 & Continue'}
+                    </button>
+                  </>
+                )}
+              </div>
+            );
+          })()}
+
+          {entity.kind === 'citizen' && (() => {
+            const citizen = (KINGDOM_CITIZENS[currentCityId] ?? []).find(
+              (c) => c.id === entity.id
+            );
+            if (!citizen) return null;
+            const isKin = homelandActive || character.race === citizen.race;
+            return (
+              <div className="space-y-3">
+                <div className="flex items-center gap-3 border border-[#C8BFA8] bg-[#EAE2D3] p-3">
+                  <div className="flex h-14 w-14 shrink-0 items-center justify-center border border-[#7A5C29] bg-[#211812]">
+                    <PlayerPortraitCanvas
+                      race={citizen.race}
+                      bodyArmorTier={citizen.bodyArmorTier}
+                      equippedTool={citizen.weaponKind ?? null}
+                      hasShield={Boolean(citizen.hasShield)}
+                      weaponEnchantment={null}
+                      size={48}
+                    />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="font-display text-sm font-bold text-[#1E1B18]">
+                      {citizen.name}
+                    </div>
+                    <div className="text-xs text-[#5C5346]">
+                      {citizen.roleTitle} &middot;{' '}
+                      <span className="uppercase">{citizen.race}</span>
+                    </div>
+                    <div className="mt-1 font-mono text-[10px] font-semibold uppercase text-[#3A5A40]">
+                      {isKin ? 'Kinship Welcome' : 'Outsider Greeting'}
+                    </div>
+                  </div>
+                </div>
+                <div className="border-l-2 border-[#A67C37] bg-[#EAE2D3]/70 px-3 py-2.5 text-xs italic text-[#1E1B18]">
+                  &ldquo;{isKin ? citizen.kinGreeting : citizen.outsiderGreeting}&rdquo;
+                </div>
+              </div>
+            );
+          })()}
 
           {entity.kind === 'companion' && (() => {
             const comp = activeCompanions.find(

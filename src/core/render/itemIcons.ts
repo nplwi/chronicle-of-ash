@@ -142,6 +142,117 @@ export function drawItemPixelIcon(
   const tpl = item.templateId;
   const baked = bake24(`item:${tpl}`, (px) => {
     // ==========================================
+    // 0. ROYAL QUARTERMASTER SIGNATURE GEAR
+    // ==========================================
+    if (tpl === 'ashford_royal_greatsword') {
+      drawDiagonalSword(px, '#7D8FA3', '#CBD8E6', '#FFFDF5', '#D49B4B', '#6E4C2B', true, false);
+      px(3, 19, 2, 2, '#4E8AE6');
+      px(8, 12, 2, 2, '#F7D046');
+      return;
+    }
+    if (tpl === 'ignis_hellfire_blade') {
+      drawDiagonalSword(px, '#3A1216', '#9E2B3B', '#F7BA4F', '#C99E4C', '#211812', true, true);
+      px(14, 7, 2, 2, '#FFFDF5');
+      return;
+    }
+    if (tpl === 'grog_krag_war_cleaver') {
+      drawDiagonalShaft(px, '#6E4C2B', '#A87948');
+      px(11, 3, 9, 8, '#5D646B');
+      px(12, 4, 7, 6, '#96A0AB');
+      px(17, 4, 3, 6, '#E2E9F0');
+      px(11, 8, 2, 2, '#D9D2C5');
+      return;
+    }
+    if (tpl === 'sylvan_starlight_bow') {
+      px(6, 3, 4, 3, '#A8B8D0');
+      px(4, 6, 3, 12, '#CBD8E6');
+      px(6, 18, 4, 3, '#A8B8D0');
+      px(10, 4, 1, 16, '#E2F5FF');
+      px(5, 11, 13, 2, '#6EB5E5');
+      px(16, 10, 3, 4, '#FFFDF5');
+      return;
+    }
+    if (tpl === 'dwarven_runic_plate') {
+      px(5, 5, 14, 14, '#5C646B');
+      px(4, 6, 16, 5, '#8A96A3');
+      px(6, 6, 12, 12, '#7B858F');
+      px(5, 5, 14, 2, '#D49B4B');
+      px(10, 9, 4, 5, '#4FD1C5');
+      px(11, 10, 2, 3, '#FFFDF5');
+      return;
+    }
+    if (tpl === 'nocturnia_crimson_cloak') {
+      px(6, 3, 12, 5, '#4A1219');
+      px(4, 7, 16, 13, '#6E1A26');
+      px(6, 8, 12, 12, '#9E2B3B');
+      px(9, 7, 6, 12, '#211812');
+      px(10, 7, 4, 2, '#F7BA4F');
+      return;
+    }
+
+    // ==========================================
+    // 0B. RACIAL QUEST HEIRLOOM REWARDS
+    // ==========================================
+    if (tpl === 'ring_first_crown' || tpl === 'goblin_shadow_ring') {
+      const band = tpl === 'ring_first_crown' ? '#D49B4B' : '#5D646B';
+      const gem = tpl === 'ring_first_crown' ? '#4E8AE6' : '#96D463';
+      px(6, 7, 12, 12, band);
+      px(9, 10, 6, 6, '#211812');
+      px(9, 4, 6, 5, gem);
+      px(11, 5, 2, 2, '#FFFDF5');
+      return;
+    }
+    if (tpl === 'dwarven_master_hammer') {
+      drawDiagonalShaft(px, '#6E4C2B', '#A87948');
+      px(11, 4, 9, 7, '#7B858F');
+      px(12, 5, 7, 5, '#CBD8E6');
+      px(14, 6, 3, 3, '#4FD1C5');
+      return;
+    }
+    if (tpl === 'golem_rune_core_amulet' || tpl === 'vampiric_fang_amulet' || tpl === 'horn_minotaur_king') {
+      px(7, 4, 10, 3, '#C99E4C');
+      px(6, 6, 2, 4, '#C99E4C');
+      px(16, 6, 2, 4, '#C99E4C');
+      const coreCol =
+        tpl === 'golem_rune_core_amulet'
+          ? '#4FD1C5'
+          : tpl === 'vampiric_fang_amulet'
+            ? '#B53344'
+            : '#E6B76C';
+      px(8, 9, 8, 10, '#2E2620');
+      px(9, 10, 6, 8, coreCol);
+      px(11, 11, 2, 2, '#FFFDF5');
+      return;
+    }
+    if (tpl === 'elven_starlight_circlet' || tpl === 'crown_of_ignis') {
+      const metal = tpl === 'elven_starlight_circlet' ? '#CBD8E6' : '#C99E4C';
+      const gem = tpl === 'elven_starlight_circlet' ? '#6EB5E5' : '#E66B27';
+      px(4, 11, 16, 5, metal);
+      px(5, 7, 3, 5, metal);
+      px(10, 5, 4, 7, metal);
+      px(16, 7, 3, 5, metal);
+      px(11, 9, 2, 4, gem);
+      px(11, 10, 1, 1, '#FFFDF5');
+      return;
+    }
+    if (tpl === 'lich_bone_grimoire') {
+      px(5, 4, 14, 16, '#3D2B42');
+      px(6, 5, 12, 14, '#5A3F61');
+      px(9, 8, 6, 6, '#E8DFCA');
+      px(10, 10, 1, 2, '#4FD1C5');
+      px(13, 10, 1, 2, '#4FD1C5');
+      return;
+    }
+    if (tpl === 'ogre_warlord_guard') {
+      px(5, 4, 14, 16, '#5D646B');
+      px(7, 6, 10, 12, '#877F79');
+      px(10, 9, 4, 6, '#D49B4B');
+      px(3, 10, 2, 4, '#CBD8E6');
+      px(19, 10, 2, 4, '#CBD8E6');
+      return;
+    }
+
+    // ==========================================
     // 1. MAIN HAND (45-deg Diagonal Orientation)
     // ==========================================
     if (tpl === 'rusty_shortsword') {

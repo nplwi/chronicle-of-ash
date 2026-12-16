@@ -1,4 +1,5 @@
 import { ITEM_TEMPLATES } from '../data/items';
+import { getKingdomSovereignty, hasHomelandBlessing } from '../data/races';
 import type {
   CityMarketState,
   MarketListing,
@@ -51,11 +52,38 @@ export const SETTLEMENTS: Record<string, SettlementMeta> = {
   shadowport: {
     id: 'shadowport',
     name: 'Shadowport',
-    subtitle: 'Lawless harbor — welcomes all races, forbidden wares',
+    subtitle: 'Neutral Free Harbor — welcomes all races & Outlaws',
     travelHours: 6,
     staminaCost: 22,
     hungerCost: 14,
     lawful: false,
+  },
+  nocturnia: {
+    id: 'nocturnia',
+    name: 'Nocturnia',
+    subtitle: 'Blood-Dominion — Vampire & Undead citadel (cheap blood/dark wares)',
+    travelHours: 7,
+    staminaCost: 24,
+    hungerCost: 14,
+    lawful: true,
+  },
+  grog_krag: {
+    id: 'grog_krag',
+    name: 'Grog-Krag',
+    subtitle: 'War-Horde Fortress — Ogre & Goblin stronghold (cheap meats/heavy arms)',
+    travelHours: 6,
+    staminaCost: 25,
+    hungerCost: 16,
+    lawful: true,
+  },
+  ignis_abyss: {
+    id: 'ignis_abyss',
+    name: 'Ignis Citadel',
+    subtitle: 'Abyssal Stronghold — Archdemon & Minotaur bastion (rare cores/relics)',
+    travelHours: 8,
+    staminaCost: 30,
+    hungerCost: 18,
+    lawful: true,
   },
 };
 
@@ -78,6 +106,50 @@ export function createDefaultCityMarket(
   locationId: string,
   day = 1
 ): CityMarketState {
+  if (locationId === 'nocturnia') {
+    return {
+      locationId,
+      lastUpdatedDay: day,
+      listings: {
+        blood_vial: makeListing('blood_vial', 55, 4),
+        mana_potion: makeListing('mana_potion', 14, 8),
+        cloth_hood: makeListing('cloth_hood', 14, 4),
+        book_necromancy: makeListing('book_necromancy', 44, 2),
+        cursed_skull: makeListing('cursed_skull', 68, 2),
+        monster_core: makeListing('monster_core', 48, 3),
+        abyssal_broth: makeListing('abyssal_broth', 42, 4),
+      },
+    };
+  }
+  if (locationId === 'grog_krag') {
+    return {
+      locationId,
+      lastUpdatedDay: day,
+      listings: {
+        hearty_stew: makeListing('hearty_stew', 20, 8),
+        tavern_stew: makeListing('tavern_stew', 10, 10),
+        heavy_greataxe: makeListing('heavy_greataxe', 58, 3),
+        boiled_leather_jerkin: makeListing('boiled_leather_jerkin', 24, 4),
+        ogre_mutagen: makeListing('ogre_mutagen', 75, 2),
+        minotaur_horn: makeListing('minotaur_horn', 70, 2),
+        bog_iron_ore: makeListing('bog_iron_ore', 7, 10),
+      },
+    };
+  }
+  if (locationId === 'ignis_abyss') {
+    return {
+      locationId,
+      lastUpdatedDay: day,
+      listings: {
+        monster_core: makeListing('monster_core', 45, 5),
+        abyssal_core: makeListing('abyssal_core', 110, 2),
+        demonbone_visage: makeListing('demonbone_visage', 105, 2),
+        abyssal_armor: makeListing('abyssal_armor', 165, 1),
+        health_potion: makeListing('health_potion', 18, 6),
+        abyssal_broth: makeListing('abyssal_broth', 40, 5),
+      },
+    };
+  }
   if (locationId === 'ironhold') {
     return {
       locationId,
@@ -236,9 +308,12 @@ export function buyFromCityMarket(
   const tpl = ITEM_TEMPLATES[itemId];
   if (!listing || !tpl || listing.stock <= 0) return slot;
 
+  const homelandMult = hasHomelandBlessing(slot.character.race, locationId)
+    ? 0.75
+    : 1;
   const price = Math.max(
     1,
-    Math.round(listing.currentPrice * (1 - discountPct / 100))
+    Math.round(listing.currentPrice * (1 - discountPct / 100) * homelandMult)
   );
   const currentWeight = getInventoryWeight(slot.inventory.items);
   if (
@@ -313,9 +388,17 @@ export function sellToCityMarket(
   );
   const existingListing = market.listings[item.templateId];
   const baseSell = item.sellPrice ?? 2;
-  const sellPrice = existingListing
-    ? Math.max(1, Math.round(existingListing.currentPrice * 0.72))
-    : baseSell;
+  const homelandSellMult = hasHomelandBlessing(slot.character.race, locationId)
+    ? 1.2
+    : 1;
+  const sellPrice = Math.max(
+    1,
+    Math.round(
+      (existingListing
+        ? Math.max(1, Math.round(existingListing.currentPrice * 0.72))
+        : baseSell) * homelandSellMult
+    )
+  );
 
   const nextItems = slot.inventory.items
     .map((i) =>
@@ -396,19 +479,85 @@ export function isPlayerDisguised(slot: SaveSlotData): boolean {
   return Boolean(item && DISGUISE_HEADGEAR_IDS.has(item.templateId));
 }
 
+export function getEffectiveKingdomReputation(
+  slot: SaveSlotData,
+  cityId: string
+): number {
+  const raw = slot.character.reputation.factions[cityId] ?? 0;
+  return hasHomelandBlessing(slot.character.race, cityId)
+    ? Math.max(35, raw)
+    : raw;
+}
+
 export function getLawfulRaceMarkupPct(
   slot: SaveSlotData,
   cityId: string
 ): number {
   const settlement = SETTLEMENTS[cityId];
-  if (!settlement?.lawful || isPlayerDisguised(slot)) return 0;
+  const kingdom = getKingdomSovereignty(cityId);
+  if (!settlement?.lawful || kingdom?.isNeutralFreeHarbor || isPlayerDisguised(slot)) {
+    return 0;
+  }
+  if (hasHomelandBlessing(slot.character.race, cityId)) return 0;
+  if (getEffectiveKingdomReputation(slot, cityId) >= 35) return 0;
+
   const { race } = slot.character;
   const hour = slot.worldState.hour;
+  if (kingdom?.rivalRaces.includes(race)) return 35;
   if (race === 'archdemon') return 45;
   if (race === 'skeleton') return 35;
   if (race === 'vampire' && hour >= 6 && hour < 18) return 25;
   if (race === 'goblin') return 20;
   return 0;
+}
+
+export function buyFromRoyalQuartermaster(
+  slot: SaveSlotData,
+  cityId: string,
+  itemId: string
+): SaveSlotData {
+  const kingdom = getKingdomSovereignty(cityId);
+  const tpl = ITEM_TEMPLATES[itemId];
+  if (!kingdom || !tpl || !kingdom.royalStock.includes(itemId)) return slot;
+
+  const isNative = hasHomelandBlessing(slot.character.race, cityId);
+  const isHonored = getEffectiveKingdomReputation(slot, cityId) >= 35;
+  if (!isNative && !isHonored) return slot;
+
+  const baseCost = Math.max(25, (tpl.sellPrice ?? 20) * 2);
+  const price = isNative ? Math.round(baseCost * 0.75) : baseCost;
+  const currentWeight = getInventoryWeight(slot.inventory.items);
+  if (
+    slot.inventory.gold < price ||
+    currentWeight + tpl.weight > slot.inventory.maxWeight
+  ) {
+    return slot;
+  }
+
+  return {
+    ...slot,
+    updatedAt: new Date().toISOString(),
+    inventory: {
+      ...slot.inventory,
+      gold: slot.inventory.gold - price,
+      items: mergeInventoryItem(
+        slot.inventory.items,
+        { ...tpl, quantity: 1 },
+        slot.slotId
+      ),
+    },
+    chronicles: [
+      {
+        id: `chronicle-${slot.slotId}-royal-${Date.now()}`,
+        day: slot.worldState.day,
+        hour: slot.worldState.hour,
+        locationId: cityId,
+        category: 'market' as const,
+        text: `Requisitioned ${tpl.name} from ${kingdom.quartermasterName} for ${price}g.`,
+      },
+      ...slot.chronicles,
+    ].slice(0, 100),
+  };
 }
 
 export function stealFromMerchant(
@@ -474,7 +623,14 @@ export function stealFromMerchant(
 
 export function arrestPlayerToJail(slot: SaveSlotData): SaveSlotData {
   const heat = slot.character.reputation.wantedHeat ?? slot.character.reputation.infamy ?? 20;
-  const fine = Math.min(slot.inventory.gold, 15 + Math.floor(heat * 0.5));
+  const rawFine = 15 + Math.floor(heat * 0.5);
+  const diplomaticDiscount = hasHomelandBlessing(
+    slot.character.race,
+    slot.worldState.currentLocationId
+  )
+    ? 0.5
+    : 1;
+  const fine = Math.min(slot.inventory.gold, Math.round(rawFine * diplomaticDiscount));
   const confiscatedCount = slot.inventory.items
     .filter((i) => i.stolen)
     .reduce((acc, i) => acc + i.quantity, 0);
@@ -571,18 +727,20 @@ export function travelToSettlement(
   const dest = SETTLEMENTS[targetId];
   if (!dest) return { slot };
 
-  // Skeletons & Archdemons are barred from lawful gates unless disguised or Stealth >= 2
+  // Outsider Gate Checks: Rival/monstrous races barred unless disguised, Stealth >= 2, or Honored
   const stealthLvl = slot.character.skills.stealth?.level ?? 0;
   const disguised = isPlayerDisguised(slot);
-  if (
-    (slot.character.race === 'skeleton' || slot.character.race === 'archdemon') &&
-    dest.lawful &&
-    !disguised &&
-    stealthLvl < 2
-  ) {
+  const kingdom = getKingdomSovereignty(targetId);
+  const isNative = hasHomelandBlessing(slot.character.race, targetId);
+  const isRival = Boolean(
+    kingdom && !kingdom.isNeutralFreeHarbor && kingdom.rivalRaces.includes(slot.character.race)
+  );
+  const isHonored = getEffectiveKingdomReputation(slot, targetId) >= 35;
+
+  if (isRival && !isNative && !disguised && stealthLvl < 2 && !isHonored) {
     return {
       slot,
-      blockedReason: `Gate sentries at ${dest.name} bar ${slot.character.race === 'skeleton' ? 'undead Skeletons' : 'Archdemons'}! Wear a hood/helm disguise, learn [Stealth] Lv. 2, or travel to Shadowport.`,
+      blockedReason: `Gate sentries at ${dest.name} challenge ${slot.character.race} outsiders! Wear a hood/helm disguise, learn [Stealth] Lv. 2, earn Honored reputation, or visit Shadowport.`,
     };
   }
 

@@ -136,3 +136,133 @@ export const RACE_CATALOG: RaceDefinition[] = [
 export const RACE_BY_ID: Record<RaceId, RaceDefinition> = Object.fromEntries(
   RACE_CATALOG.map((race) => [race.id, race])
 ) as Record<RaceId, RaceDefinition>;
+
+export interface KingdomSovereignty {
+  locationId: string;
+  kingdomName: string;
+  rulingRaces: RaceId[];
+  rivalRaces: RaceId[];
+  isNeutralFreeHarbor?: boolean;
+  boonTitle: string;
+  boonDescription: string;
+  quartermasterName: string;
+  royalStock: string[];
+}
+
+export const KINGDOM_SOVEREIGNTY: Record<string, KingdomSovereignty> = {
+  ashford_outskirts: {
+    locationId: 'ashford_outskirts',
+    kingdomName: 'Kingdom of Ashford',
+    rulingRaces: ['human'],
+    rivalRaces: ['goblin', 'skeleton', 'ogre', 'minotaur', 'archdemon'],
+    boonTitle: 'Ashford Crown Charter',
+    boonDescription: '+15% XP Gain & +25% Stamina Regen',
+    quartermasterName: 'Quartermaster Vance',
+    royalStock: [
+      'ashford_royal_greatsword',
+      'steel_plate_cuirass',
+      'iron_kite_shield',
+      'book_blades',
+    ],
+  },
+  ironhold: {
+    locationId: 'ironhold',
+    kingdomName: 'Ironhold Clan-Hold',
+    rulingRaces: ['dwarf', 'golem'],
+    rivalRaces: ['goblin', 'skeleton', 'ogre', 'archdemon'],
+    boonTitle: 'Anvil-Kin Resonance',
+    boonDescription: '+20% Mining/Smithing & +15% DEF',
+    quartermasterName: 'Thane Forgemaster',
+    royalStock: [
+      'dwarven_runic_plate',
+      'dwarven_full_helm',
+      'mithril_ore',
+      'ancient_core',
+    ],
+  },
+  sylvanreach: {
+    locationId: 'sylvanreach',
+    kingdomName: 'Sylvanreach Elven Court',
+    rulingRaces: ['elf'],
+    rivalRaces: ['goblin', 'ogre', 'minotaur', 'skeleton', 'archdemon'],
+    boonTitle: 'Canopy Starlight Grace',
+    boonDescription: '+25% MP Regen & +15% Magic/Ranged DMG',
+    quartermasterName: 'Starwarden Aelar',
+    royalStock: [
+      'sylvan_starlight_bow',
+      'archmage_circlet',
+      'elven_swiftboots',
+      'book_frost_nova',
+    ],
+  },
+  nocturnia: {
+    locationId: 'nocturnia',
+    kingdomName: 'Nocturnia Blood-Dominion',
+    rulingRaces: ['vampire', 'skeleton'],
+    rivalRaces: ['human', 'dwarf', 'elf'],
+    boonTitle: 'Eternal Twilight Shroud',
+    boonDescription: 'Sunlight Burn Immunity, +20% Lifesteal & Dark Power',
+    quartermasterName: 'Countess Carmilla',
+    royalStock: [
+      'nocturnia_crimson_cloak',
+      'blood_vial',
+      'cursed_skull',
+      'book_necromancy',
+    ],
+  },
+  grog_krag: {
+    locationId: 'grog_krag',
+    kingdomName: 'Grog-Krag War-Horde',
+    rulingRaces: ['ogre', 'goblin'],
+    rivalRaces: ['human', 'elf', 'dwarf'],
+    boonTitle: 'Blood-Tusk Warchant',
+    boonDescription: '+20% Melee DMG & +15% Gold Drops',
+    quartermasterName: 'Warchief Grimgor',
+    royalStock: [
+      'grog_krag_war_cleaver',
+      'ogre_mutagen',
+      'heavy_greataxe',
+      'book_whirlwind',
+    ],
+  },
+  ignis_abyss: {
+    locationId: 'ignis_abyss',
+    kingdomName: 'Abyssal Citadel of Ignis',
+    rulingRaces: ['archdemon', 'minotaur'],
+    rivalRaces: ['human', 'elf', 'dwarf'],
+    boonTitle: 'Cinder Sovereign Mantle',
+    boonDescription: 'Lava/Fire Immunity & +25% All Damage',
+    quartermasterName: 'Vaelor, Ash-Quartermaster',
+    royalStock: [
+      'ignis_hellfire_blade',
+      'demonbone_visage',
+      'demon_heart_talisman',
+      'abyssal_core',
+    ],
+  },
+  shadowport: {
+    locationId: 'shadowport',
+    kingdomName: 'Shadowport Free Harbor',
+    rulingRaces: [],
+    rivalRaces: [],
+    isNeutralFreeHarbor: true,
+    boonTitle: 'Free Harbor Accord',
+    boonDescription: 'All races & Outlaws welcome without hostility',
+    quartermasterName: 'Harbor Broker',
+    royalStock: [],
+  },
+};
+
+export function getKingdomSovereignty(
+  locationId: string
+): KingdomSovereignty | null {
+  return KINGDOM_SOVEREIGNTY[locationId] ?? null;
+}
+
+export function hasHomelandBlessing(
+  race: RaceId,
+  locationId: string
+): boolean {
+  const k = KINGDOM_SOVEREIGNTY[locationId];
+  return Boolean(k && k.rulingRaces.includes(race));
+}

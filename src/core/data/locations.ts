@@ -107,8 +107,29 @@ export const LOCATIONS: Record<string, LocationDefinition> = {
   shadowport: {
     id: 'shadowport',
     name: 'Shadowport',
-    region: 'Lawless Black-Market Harbor',
-    description: 'A fog-shrouded smuggling port welcoming exiles, undead, and forbidden lore.',
+    region: 'Neutral Free Harbor & Black Market',
+    description: 'A fog-shrouded smuggling port welcoming exiles, undead, and all races without hostility.',
+    actions: [],
+  },
+  nocturnia: {
+    id: 'nocturnia',
+    name: 'Nocturnia',
+    region: 'Blood-Dominion Citadel',
+    description: 'A gothic spire-city veiled in eternal twilight mist, ruled by Vampire Lords and Undead.',
+    actions: [],
+  },
+  grog_krag: {
+    id: 'grog_krag',
+    name: 'Grog-Krag',
+    region: 'War-Horde Fortress',
+    description: 'Iron-spiked palisades and roaring bone-pits carved into the crags by Ogre and Goblin clans.',
+    actions: [],
+  },
+  ignis_abyss: {
+    id: 'ignis_abyss',
+    name: 'Ignis Citadel',
+    region: 'Abyssal Volcanic Stronghold',
+    description: 'Obsidian battlements suspended above magma rivers, ruled by Archdemons and Minotaur legions.',
     actions: [],
   },
   town_jail: {

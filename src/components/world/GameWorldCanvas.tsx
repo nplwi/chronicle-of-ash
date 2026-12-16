@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { sfxEngine } from '../../core/audio/sfxEngine';
+import { RACIAL_QUEST_BY_NPC_ID } from '../../core/data/quests';
 import { SKILL_BY_ID } from '../../core/data/skills';
 import type { DerivedStats } from '../../core/engine/derivedStats';
 import {
@@ -12,6 +13,7 @@ import type {
   CompanionState,
   DungeonState,
   RaceId,
+  RacialQuestProgress,
   ToolKind,
 } from '../../core/types/saveSlot';
 import { TILE_COLLISION, TILE_SIZE, type TileType, type WorldEntity } from '../../core/world/ashfordMap';
@@ -20,6 +22,11 @@ import {
   type MonsterArchetype,
 } from '../../core/world/monsters';
 import { drawMonsterSprite } from '../../core/render/monsterSprites';
+import {
+  getKingdomGuardRace,
+  KINGDOM_CITIZENS,
+  type AmbientCitizenDef,
+} from '../../core/world/kingdomCitizens';
 import { WORLD_ZONES, type ZoneDefinition } from '../../core/world/zones';
 import {
   drawCompanion,
@@ -69,6 +76,9 @@ interface ActiveMonster {
   facingRight: boolean;
   isMoving: boolean;
   slowTimer: number;
+  stuckTimer?: number;
+  lastCheckX?: number;
+  lastCheckY?: number;
 }
 
 interface GuardActor {
@@ -106,9 +116,12 @@ interface ActiveProjectile {
 interface GameWorldCanvasProps {
   zoneId: string;
   race: RaceId;
+  capeColor?: string;
+  hairColor?: string;
   equippedTool: ToolKind | null;
   derivedStats: DerivedStats;
   skills: Record<string, CharacterSkill>;
+  racialQuests?: Record<string, RacialQuestProgress>;
   intStat: number;
   vitStat?: number;
   dexStat?: number;
@@ -156,8 +169,13 @@ function createZoneMonsters(
     .map((sp, idx) => {
       const arch = MONSTER_ARCHETYPES[sp.archetypeId];
       if (!arch) return null;
-      const sx = sp.tx * TILE_SIZE;
-      const sy = sp.ty * TILE_SIZE;
+      const safe = findNearestWalkableTile(
+        zone,
+        sp.tx * TILE_SIZE,
+        sp.ty * TILE_SIZE
+      );
+      const sx = safe.x;
+      const sy = safe.y;
       return {
         uid: `${zone.id}-m-${idx}`,
         archetype: arch,
@@ -186,8 +204,13 @@ function createZoneMonsters(
     if (b.status === 'active' && b.zoneId === zone.id) {
       const arch = MONSTER_ARCHETYPES[b.archetypeId];
       if (arch) {
-        const sx = Math.floor(zone.cols * 0.65) * TILE_SIZE;
-        const sy = Math.floor(zone.rows * 0.5) * TILE_SIZE;
+        const safeB = findNearestWalkableTile(
+          zone,
+          Math.floor(zone.cols * 0.65) * TILE_SIZE,
+          Math.floor(zone.rows * 0.5) * TILE_SIZE
+        );
+        const sx = safeB.x;
+        const sy = safeB.y;
         base.push({
           uid: `bounty-${b.id}`,
           bountyId: b.id,
@@ -257,33 +280,35 @@ function createZoneGuards(zone: ZoneDefinition): GuardActor[] {
     'ironhold',
     'sylvanreach',
     'shadowport',
+    'nocturnia',
+    'grog_krag',
+    'ignis_abyss',
   ].includes(zone.id);
 
   if (isTown) {
-    return [
-      {
-        id: `${zone.id}-g1`,
-        x: Math.floor(zone.cols * 0.45) * TILE_SIZE,
-        y: Math.floor(zone.rows * 0.45) * TILE_SIZE,
-        spawnX: Math.floor(zone.cols * 0.45) * TILE_SIZE,
-        spawnY: Math.floor(zone.rows * 0.45) * TILE_SIZE,
-        patrolAngle: 0,
-        patrolTimer: 2,
-        cooldown: 0,
-        isWildernessPatrol: false,
-      },
-      {
-        id: `${zone.id}-g2`,
-        x: Math.floor(zone.cols * 0.65) * TILE_SIZE,
-        y: Math.floor(zone.rows * 0.5) * TILE_SIZE,
-        spawnX: Math.floor(zone.cols * 0.65) * TILE_SIZE,
-        spawnY: Math.floor(zone.rows * 0.5) * TILE_SIZE,
-        patrolAngle: Math.PI,
-        patrolTimer: 2,
-        cooldown: 0,
-        isWildernessPatrol: false,
-      },
-    ];
+    const spots =
+      zone.cols >= 48
+        ? [
+            [0.42, 0.42],
+            [0.58, 0.42],
+            [0.42, 0.58],
+            [0.58, 0.58],
+          ]
+        : [
+            [0.45, 0.45],
+            [0.65, 0.5],
+          ];
+    return spots.map(([fx, fy], idx) => ({
+      id: `${zone.id}-g${idx + 1}`,
+      x: Math.floor(zone.cols * fx) * TILE_SIZE,
+      y: Math.floor(zone.rows * fy) * TILE_SIZE,
+      spawnX: Math.floor(zone.cols * fx) * TILE_SIZE,
+      spawnY: Math.floor(zone.rows * fy) * TILE_SIZE,
+      patrolAngle: idx * 1.5,
+      patrolTimer: 2,
+      cooldown: 0,
+      isWildernessPatrol: false,
+    }));
   }
 
   // Wilderness allied patrol for Faction Skirmishes (except Abyssal Rift & Town Jail)
@@ -357,12 +382,71 @@ function canStandAt(
   return true;
 }
 
+export function findNearestWalkableTile(
+  zone: ZoneDefinition,
+  x: number,
+  y: number
+): { x: number; y: number } {
+  if (canStandAt(zone, x, y, 0)) return { x, y };
+  const tx0 = Math.floor(x / TILE_SIZE);
+  const ty0 = Math.floor(y / TILE_SIZE);
+  for (let r = 1; r <= 8; r++) {
+    for (let dy = -r; dy <= r; dy++) {
+      for (let dx = -r; dx <= r; dx++) {
+        if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
+        const cx = (tx0 + dx + 0.5) * TILE_SIZE;
+        const cy = (ty0 + dy + 0.5) * TILE_SIZE;
+        if (canStandAt(zone, cx, cy, 0)) {
+          return { x: cx, y: cy };
+        }
+      }
+    }
+  }
+  return { x: zone.defaultSpawn.x, y: zone.defaultSpawn.y };
+}
+
+interface CitizenActor {
+  def: AmbientCitizenDef;
+  x: number;
+  y: number;
+  homeX: number;
+  homeY: number;
+  targetX: number;
+  targetY: number;
+  pauseTimer: number;
+  facing: FacingDir;
+  isMoving: boolean;
+}
+
+function createZoneCitizens(zoneId: string): CitizenActor[] {
+  const defs = KINGDOM_CITIZENS[zoneId] ?? [];
+  return defs.map((def, idx) => {
+    const hx = def.tx * TILE_SIZE;
+    const hy = def.ty * TILE_SIZE;
+    return {
+      def,
+      x: hx,
+      y: hy,
+      homeX: hx,
+      homeY: hy,
+      targetX: hx,
+      targetY: hy,
+      pauseTimer: 0.6 + (idx % 3) * 0.9,
+      facing: 'down',
+      isMoving: false,
+    };
+  });
+}
+
 export function GameWorldCanvas({
   zoneId,
   race,
+  capeColor,
+  hairColor,
   equippedTool,
   derivedStats,
   skills,
+  racialQuests,
   intStat,
   vitStat = 5,
   dexStat = 5,
@@ -420,13 +504,18 @@ export function GameWorldCanvas({
   };
 
   const initialZone = resolveActiveZone(zoneId, dungeonState).zone;
+  const initialSafe = findNearestWalkableTile(
+    initialZone,
+    initialZone.defaultSpawn.x,
+    initialZone.defaultSpawn.y
+  );
   const stateRef = useRef({
     zoneId: initialZone.id,
-    x: initialZone.defaultSpawn.x,
-    y: initialZone.defaultSpawn.y,
+    x: initialSafe.x,
+    y: initialSafe.y,
     lastSafePos: {
-      x: initialZone.defaultSpawn.x,
-      y: initialZone.defaultSpawn.y,
+      x: initialSafe.x,
+      y: initialSafe.y,
     },
     trapCooldown: 0,
     dartTimers: new Map<string, number>(),
@@ -446,6 +535,7 @@ export function GameWorldCanvas({
     hitFlashes: new Map<string, number>(),
     monsters: createZoneMonsters(initialZone, bounties, isBloodMoonNight),
     guards: createZoneGuards(initialZone),
+    citizenActors: createZoneCitizens(initialZone.id),
     companionActors: [] as CompanionActor[],
     projectiles: [] as ActiveProjectile[],
     slashWaveTimer: 0,
@@ -461,9 +551,12 @@ export function GameWorldCanvas({
   const propsRef = useRef({
     zoneId,
     race,
+    capeColor,
+    hairColor,
     equippedTool,
     derivedStats,
     skills,
+    racialQuests,
     intStat,
     vitStat,
     dexStat,
@@ -500,9 +593,12 @@ export function GameWorldCanvas({
   propsRef.current = {
     zoneId,
     race,
+    capeColor,
+    hairColor,
     equippedTool,
     derivedStats,
     skills,
+    racialQuests,
     intStat,
     vitStat,
     dexStat,
@@ -547,12 +643,22 @@ export function GameWorldCanvas({
       ).zone;
       st.zoneId = nextZone.id;
       if (st.pendingSpawn) {
-        st.x = st.pendingSpawn.tx * TILE_SIZE;
-        st.y = st.pendingSpawn.ty * TILE_SIZE;
+        const safe = findNearestWalkableTile(
+          nextZone,
+          st.pendingSpawn.tx * TILE_SIZE,
+          st.pendingSpawn.ty * TILE_SIZE
+        );
+        st.x = safe.x;
+        st.y = safe.y;
         st.pendingSpawn = null;
       } else {
-        st.x = nextZone.defaultSpawn.x;
-        st.y = nextZone.defaultSpawn.y;
+        const safe = findNearestWalkableTile(
+          nextZone,
+          nextZone.defaultSpawn.x,
+          nextZone.defaultSpawn.y
+        );
+        st.x = safe.x;
+        st.y = safe.y;
       }
       st.lastSafePos = { x: st.x, y: st.y };
       st.trapCooldown = 0.5;
@@ -566,6 +672,7 @@ export function GameWorldCanvas({
         propsRef.current.isBloodMoonNight
       );
       st.guards = createZoneGuards(nextZone);
+      st.citizenActors = createZoneCitizens(nextZone.id);
       st.companionActors = propsRef.current.companions.map((c, idx) => ({
         id: c.id,
         x: st.x - 18 * (idx + 1),
@@ -970,6 +1077,22 @@ export function GameWorldCanvas({
           }
         }
       }
+      for (const cit of st.citizenActors) {
+        const dist = Math.hypot(st.x - cit.x, st.y - cit.y);
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = {
+            id: cit.def.id,
+            kind: 'citizen',
+            name: cit.def.name,
+            subtitle: cit.def.roleTitle,
+            tx: cit.x / TILE_SIZE,
+            ty: cit.y / TILE_SIZE,
+            solidRadius: 0,
+            strikeable: false,
+          };
+        }
+      }
       return best;
     };
 
@@ -1110,14 +1233,24 @@ export function GameWorldCanvas({
             st.z < 6
           ) {
             st.trapCooldown = 0.9;
-            p.onPlayerDamaged(10);
-            st.feedbacks.push({
-              x: st.x,
-              y: st.y - 16,
-              text: '-10 SPIKES!',
-              color: '#E55A4A',
-              life: 0.85,
-            });
+            if (p.derivedStats.fireLavaImmune) {
+              st.feedbacks.push({
+                x: st.x,
+                y: st.y - 16,
+                text: 'IMMUNE!',
+                color: '#F7BA4F',
+                life: 0.75,
+              });
+            } else {
+              p.onPlayerDamaged(10);
+              st.feedbacks.push({
+                x: st.x,
+                y: st.y - 16,
+                text: '-10 SPIKES!',
+                color: '#E55A4A',
+                life: 0.85,
+              });
+            }
           }
         }
 
@@ -1324,9 +1457,37 @@ export function GameWorldCanvas({
               const slowMult = m.slowTimer > 0 ? 0.55 : 1;
               const mx = m.x + (dx / len) * m.archetype.speed * slowMult * dt;
               const my = m.y + (dy / len) * m.archetype.speed * slowMult * dt;
+              const prevX = m.x;
+              const prevY = m.y;
               if (canStandAt(zone, mx, m.y, 0)) m.x = mx;
               if (canStandAt(zone, m.x, my, 0)) m.y = my;
               m.isMoving = true;
+
+              const movedDist = Math.hypot(
+                m.x - (m.lastCheckX ?? prevX),
+                m.y - (m.lastCheckY ?? prevY)
+              );
+              if (movedDist < 2) {
+                m.stuckTimer = (m.stuckTimer ?? 0) + dt;
+                if (m.stuckTimer > 1.5) {
+                  m.stuckTimer = 0;
+                  const perpX = -dy / len;
+                  const perpY = dx / len;
+                  const alt = findNearestWalkableTile(
+                    zone,
+                    m.x + perpX * TILE_SIZE,
+                    m.y + perpY * TILE_SIZE
+                  );
+                  m.x = alt.x;
+                  m.y = alt.y;
+                  m.lastCheckX = m.x;
+                  m.lastCheckY = m.y;
+                }
+              } else {
+                m.stuckTimer = 0;
+                m.lastCheckX = m.x;
+                m.lastCheckY = m.y;
+              }
             }
           } else {
             // Patrol
@@ -1503,6 +1664,57 @@ export function GameWorldCanvas({
               const ny = actor.y + ((targetY - actor.y) / d) * 114 * dt;
               if (canStandAt(zone, nx, actor.y, 0)) actor.x = nx;
               if (canStandAt(zone, actor.x, ny, 0)) actor.y = ny;
+            }
+          }
+        }
+      }
+
+      // Ambient Racial Citizens Gentle Wandering AI
+      if (!p.isModalOpen && st.citizenActors.length > 0) {
+        for (const cit of st.citizenActors) {
+          if (cit.pauseTimer > 0) {
+            cit.pauseTimer = Math.max(0, cit.pauseTimer - dt);
+            cit.isMoving = false;
+            if (cit.pauseTimer === 0) {
+              const angle = Math.random() * Math.PI * 2;
+              const dist = 18 + Math.random() * cit.def.patrolRadius;
+              cit.targetX = cit.homeX + Math.cos(angle) * dist;
+              cit.targetY = cit.homeY + Math.sin(angle) * dist;
+            }
+            continue;
+          }
+          const dx = cit.targetX - cit.x;
+          const dy = cit.targetY - cit.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist < 4) {
+            cit.isMoving = false;
+            cit.pauseTimer = 1.6 + Math.random() * 2.2;
+          } else {
+            const speed = 34;
+            const nx = cit.x + (dx / dist) * speed * dt;
+            const ny = cit.y + (dy / dist) * speed * dt;
+            let moved = false;
+            if (canStandAt(zone, nx, cit.y, 0)) {
+              cit.x = nx;
+              moved = true;
+            }
+            if (canStandAt(zone, cit.x, ny, 0)) {
+              cit.y = ny;
+              moved = true;
+            }
+            if (!moved) {
+              cit.isMoving = false;
+              cit.pauseTimer = 1.4;
+            } else {
+              cit.isMoving = true;
+              cit.facing =
+                Math.abs(dx) > Math.abs(dy)
+                  ? dx > 0
+                    ? 'right'
+                    : 'left'
+                  : dy > 0
+                    ? 'down'
+                    : 'up';
             }
           }
         }
@@ -1751,6 +1963,7 @@ export function GameWorldCanvas({
           | { kind: 'structure'; y: number; tx: number; ty: number; tile: TileType }
           | { kind: 'monster'; y: number; monster: ActiveMonster }
           | { kind: 'guard'; y: number; guard: GuardActor }
+          | { kind: 'citizen'; y: number; cit: CitizenActor }
           | { kind: 'companion'; y: number; actor: CompanionActor; comp: CompanionState }
           | { kind: 'player'; y: number };
 
@@ -1821,6 +2034,11 @@ export function GameWorldCanvas({
             y: guard.y,
             guard,
           })),
+          ...st.citizenActors.map((cit) => ({
+            kind: 'citizen' as const,
+            y: cit.y,
+            cit,
+          })),
           ...companionRenderables,
           { kind: 'player' as const, y: st.y },
         ];
@@ -1851,14 +2069,59 @@ export function GameWorldCanvas({
               now
             );
           } else if (item.kind === 'entity') {
-            drawEntity(
-              ctx,
-              item.entity,
-              now,
-              item.entity.id === nearestId,
-              st.hitFlashes.has(item.entity.id),
-              palette
-            );
+            if (item.entity.kind === 'racial_quest_npc') {
+              const quest = RACIAL_QUEST_BY_NPC_ID[item.entity.id];
+              const qProg = quest ? p.racialQuests?.[quest.id] : undefined;
+              const qRace: RaceId = quest?.race ?? 'human';
+              const ex = item.entity.tx * TILE_SIZE;
+              const ey = item.entity.ty * TILE_SIZE;
+              drawPlayer(
+                ctx,
+                {
+                  x: ex,
+                  y: ey,
+                  z: 0,
+                  facing: 'down',
+                  isMoving: false,
+                  race: qRace,
+                  equippedTool:
+                    qRace === 'elf'
+                      ? 'bow'
+                      : qRace === 'dwarf' || qRace === 'ogre' || qRace === 'minotaur'
+                        ? 'axe'
+                        : qRace === 'vampire' || qRace === 'skeleton' || qRace === 'archdemon'
+                          ? 'staff'
+                          : 'sword',
+                  attackProgress: 0,
+                  bodyArmorTier: 'iron',
+                  hasShield: qRace === 'human' || qRace === 'golem',
+                },
+                now
+              );
+              if (!qProg?.completed) {
+                const bob = Math.sin(now / 210) * 2;
+                const badgeY = ey - 32 + bob;
+                const mark = qProg ? '?' : '!';
+                ctx.fillStyle = '#241C18';
+                ctx.fillRect(ex - 7, badgeY - 8, 14, 14);
+                ctx.fillStyle = '#F7D046';
+                ctx.fillRect(ex - 6, badgeY - 7, 12, 12);
+                ctx.fillStyle = '#241C18';
+                ctx.font = 'bold 11px monospace';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(mark, ex, badgeY - 1);
+              }
+            } else {
+              drawEntity(
+                ctx,
+                item.entity,
+                now,
+                item.entity.id === nearestId,
+                st.hitFlashes.has(item.entity.id),
+                palette
+              );
+            }
           } else if (item.kind === 'guard') {
             const isNight = p.worldHour >= 19 || p.worldHour < 6;
             drawTownGuard(
@@ -1867,8 +2130,40 @@ export function GameWorldCanvas({
               item.guard.y,
               isNight && !item.guard.isWildernessPatrol,
               !item.guard.isWildernessPatrol && p.hostileGuards,
+              now,
+              item.guard.isWildernessPatrol ? 'human' : getKingdomGuardRace(zone.id)
+            );
+          } else if (item.kind === 'citizen') {
+            const cit = item.cit;
+            drawPlayer(
+              ctx,
+              {
+                x: cit.x,
+                y: cit.y,
+                z: 0,
+                facing: cit.facing,
+                isMoving: cit.isMoving,
+                race: cit.def.race,
+                equippedTool: cit.def.weaponKind ?? null,
+                attackProgress: 0,
+                bodyArmorTier: cit.def.bodyArmorTier,
+                hasShield: Boolean(cit.def.hasShield),
+              },
               now
             );
+            if (cit.def.id === nearestId) {
+              const bob = Math.sin(now / 180) * 2;
+              const badgeY = cit.y - 32 + bob;
+              ctx.fillStyle = '#241C18';
+              ctx.fillRect(cit.x - 10, badgeY - 9, 20, 16);
+              ctx.fillStyle = '#F4EFE6';
+              ctx.fillRect(cit.x - 9, badgeY - 8, 18, 14);
+              ctx.fillStyle = '#241C18';
+              ctx.font = 'bold 10px monospace';
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'middle';
+              ctx.fillText('E', cit.x, badgeY - 1);
+            }
           } else if (item.kind === 'companion') {
             if ((item.comp.stance ?? 'follow') === 'hold') {
               ctx.save();
@@ -1912,6 +2207,23 @@ export function GameWorldCanvas({
               showOverlay: true,
             });
           } else {
+            // Subtle Underfoot Protagonist Ring (glows royal gold under Homeland Blessing)
+            ctx.save();
+            if (p.derivedStats.hasHomelandBlessing) {
+              ctx.strokeStyle = 'rgba(247, 208, 70, 0.92)';
+              ctx.lineWidth = 2;
+              ctx.beginPath();
+              ctx.ellipse(st.x, st.y + 8, 12, 5.5, 0, 0, Math.PI * 2);
+              ctx.stroke();
+            } else {
+              ctx.strokeStyle = 'rgba(201, 158, 76, 0.68)';
+              ctx.lineWidth = 1.5;
+              ctx.beginPath();
+              ctx.ellipse(st.x, st.y + 8, 11, 5, 0, 0, Math.PI * 2);
+              ctx.stroke();
+            }
+            ctx.restore();
+
             const attackProgress =
               st.swingTimer > 0 ? 1 - st.swingTimer / swingDur : 0;
             drawPlayer(
@@ -1929,6 +2241,9 @@ export function GameWorldCanvas({
                 hasShield: p.derivedStats.hasShield,
                 weaponEnchantment: p.derivedStats.weaponEnchantment,
                 isSneaking: st.isSneaking,
+                isHero: true,
+                capeColor: p.capeColor,
+                hairColor: p.hairColor,
               },
               now
             );

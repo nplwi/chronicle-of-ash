@@ -1,11 +1,22 @@
 import { TILE_SIZE, type TileType } from '../world/ashfordMap';
 
-export type RegionPaletteId = 'meadow' | 'sylvan' | 'forge' | 'harbor' | 'dungeon';
+export type RegionPaletteId =
+  | 'meadow'
+  | 'sylvan'
+  | 'forge'
+  | 'harbor'
+  | 'dungeon'
+  | 'nocturnia'
+  | 'grog_krag'
+  | 'ignis_abyss';
 
 export function getRegionPalette(zoneId: string): RegionPaletteId {
   if (zoneId === 'sylvanreach' || zoneId === 'whispering_woods') return 'sylvan';
   if (zoneId === 'ironhold' || zoneId === 'scorched_crags') return 'forge';
   if (zoneId === 'shadowport') return 'harbor';
+  if (zoneId === 'nocturnia') return 'nocturnia';
+  if (zoneId === 'grog_krag') return 'grog_krag';
+  if (zoneId === 'ignis_abyss') return 'ignis_abyss';
   if (
     zoneId.startsWith('dungeon_') ||
     zoneId === 'abyssal_rift' ||
@@ -114,6 +125,54 @@ const PALETTES: Record<RegionPaletteId, PaletteColors> = {
     waterMid: '#2D4154',
     waterFoam: '#7999B5',
     flowerColors: ['#9E4757', '#7A689C'],
+  },
+  nocturnia: {
+    grassBase: '#332942',
+    grassDark: '#241C30',
+    grassLight: '#493B5E',
+    grassHighlight: '#614F7A',
+    dirtBase: '#593A4D',
+    dirtDark: '#3E2736',
+    dirtLight: '#754E66',
+    stoneBase: '#4E4661',
+    stoneDark: '#312B40',
+    stoneLight: '#6F6487',
+    waterDeep: '#421220',
+    waterMid: '#6E1E34',
+    waterFoam: '#C94A6A',
+    flowerColors: ['#C94A6A', '#9E7BB5', '#E8DFCA'],
+  },
+  grog_krag: {
+    grassBase: '#8A673D',
+    grassDark: '#694C2B',
+    grassLight: '#A8804F',
+    grassHighlight: '#C29863',
+    dirtBase: '#B57845',
+    dirtDark: '#8C592E',
+    dirtLight: '#CF925D',
+    stoneBase: '#786D63',
+    stoneDark: '#524942',
+    stoneLight: '#998C80',
+    waterDeep: '#364A42',
+    waterMid: '#4C665B',
+    waterFoam: '#9CB8AA',
+    flowerColors: ['#D96B27', '#E6B76C', '#8B2635'],
+  },
+  ignis_abyss: {
+    grassBase: '#2E2023',
+    grassDark: '#1F1417',
+    grassLight: '#452E32',
+    grassHighlight: '#613E42',
+    dirtBase: '#4D332E',
+    dirtDark: '#33201C',
+    dirtLight: '#6E4840',
+    stoneBase: '#3E3338',
+    stoneDark: '#241C20',
+    stoneLight: '#5C4B52',
+    waterDeep: '#B82E14',
+    waterMid: '#E66B27',
+    waterFoam: '#F7D046',
+    flowerColors: ['#E66B27', '#F7D046', '#9E2B3B'],
   },
 };
 

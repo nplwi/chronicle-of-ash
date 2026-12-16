@@ -1,3 +1,4 @@
+import { getKingdomSovereignty, hasHomelandBlessing } from '../data/races';
 import type { EnchantmentKind, SaveSlotData, StatKey } from '../types/saveSlot';
 
 export type BodyArmorTier = 'none' | 'cloth' | 'leather' | 'iron';
@@ -27,6 +28,11 @@ export interface DerivedStats {
   bodyArmorTier: BodyArmorTier;
   staminaRegenBonus: number;
   companionMpRegenMult: number;
+  hasHomelandBlessing: boolean;
+  homelandTitle: string | null;
+  homelandDescription: string | null;
+  fireLavaImmune: boolean;
+  darkPowerMultiplier: number;
 }
 
 export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
@@ -118,17 +124,22 @@ export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
   const haggleLvl = skills.haggling?.level ?? 0;
   const stealthLvl = skills.stealth?.level ?? 0;
 
-  const isVampireDaylight = race === 'vampire' && hour >= 6 && hour < 18;
-  const isVampireNight = race === 'vampire' && (hour >= 18 || hour < 6);
+  const locId = slot.worldState.currentLocationId;
+  const homelandKingdom = getKingdomSovereignty(locId);
+  const homelandBlessing = hasHomelandBlessing(race, locId);
+
+  const isVampireDaylight =
+    race === 'vampire' && hour >= 6 && hour < 18 && !homelandBlessing;
+  const isVampireNight =
+    race === 'vampire' && (hour >= 18 || hour < 6 || homelandBlessing);
 
   const buffs = slot.character.activeBuffs ?? [];
   const buffDmg = buffs.reduce((acc, b) => acc + (b.damageBonus ?? 0), 0);
   const buffDef = buffs.reduce((acc, b) => acc + (b.defenseBonus ?? 0), 0);
   const buffCrit = buffs.reduce((acc, b) => acc + (b.critPctBonus ?? 0), 0);
-  const staminaRegenBonus = buffs.reduce(
-    (acc, b) => acc + (b.staminaRegenBonus ?? 0),
-    0
-  );
+  const staminaRegenBonus =
+    buffs.reduce((acc, b) => acc + (b.staminaRegenBonus ?? 0), 0) +
+    (homelandBlessing && race === 'human' ? 3 : 0);
 
   const companions = slot.companions ?? [];
   const hasBramAura = companions.some(
@@ -160,6 +171,15 @@ export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
   if (race === 'archdemon') {
     meleeDamage *= 1.25;
     magicDamage *= 1.2;
+  }
+  if (homelandBlessing) {
+    if (race === 'elf') magicDamage *= 1.15;
+    if (race === 'vampire' || race === 'skeleton') magicDamage *= 1.2;
+    if (race === 'ogre' || race === 'goblin') meleeDamage *= 1.2;
+    if (race === 'archdemon' || race === 'minotaur') {
+      meleeDamage *= 1.25;
+      magicDamage *= 1.25;
+    }
   }
   if (isVampireNight) {
     meleeDamage *= 1.2;
@@ -196,6 +216,9 @@ export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
     effVit * 0.5 + armorDefense + shieldLvl * 0.5 + racialArmor + buffDef
   );
   if (hasBramAura) defense = Math.round(defense * 1.1);
+  if (homelandBlessing && (race === 'dwarf' || race === 'golem')) {
+    defense = Math.round(defense * 1.15);
+  }
 
   const dodgeChancePct = Math.min(
     60,
@@ -228,7 +251,16 @@ export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
     (1 - stealthLvl * 0.006) * (race === 'goblin' ? 0.8 : 1)
   );
 
-  const lifestealPct = (race === 'vampire' ? 15 : 0) + enchantLifesteal;
+  const lifestealPct =
+    (race === 'vampire' ? 15 : 0) +
+    enchantLifesteal +
+    (homelandBlessing && (race === 'vampire' || race === 'skeleton') ? 20 : 0);
+  const fireLavaImmune =
+    race === 'archdemon' || (homelandBlessing && race === 'minotaur');
+  const darkPowerMultiplier =
+    homelandBlessing && (race === 'vampire' || race === 'skeleton') ? 1.2 : 1;
+  const companionMpRegenMult =
+    (hasSeraAura ? 1.15 : 1) * (homelandBlessing && race === 'elf' ? 1.25 : 1);
   const hungerDrainMultiplier =
     race === 'ogre'
       ? 2.5
@@ -262,6 +294,13 @@ export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
     hasShield,
     bodyArmorTier,
     staminaRegenBonus,
-    companionMpRegenMult: hasSeraAura ? 1.15 : 1,
+    companionMpRegenMult,
+    hasHomelandBlessing: homelandBlessing,
+    homelandTitle: homelandBlessing ? (homelandKingdom?.boonTitle ?? null) : null,
+    homelandDescription: homelandBlessing
+      ? (homelandKingdom?.boonDescription ?? null)
+      : null,
+    fireLavaImmune,
+    darkPowerMultiplier,
   };
 }

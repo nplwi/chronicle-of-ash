@@ -73,9 +73,12 @@ export type EntityKind =
   | 'dungeon_exit'
   | 'fishing_spot'
   | 'town_hall'
+  | 'royal_quartermaster'
   | 'jail_cot'
   | 'jail_door'
-  | 'companion';
+  | 'companion'
+  | 'citizen'
+  | 'racial_quest_npc';
 
 export interface WorldEntity {
   id: string;

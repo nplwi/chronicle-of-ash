@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { sfxEngine } from '../../core/audio/sfxEngine';
 import { ITEM_TEMPLATES } from '../../core/data/items';
+import { RACIAL_QUEST_BY_ID } from '../../core/data/quests';
 import { RACE_BY_ID } from '../../core/data/races';
 import { SKILL_BY_ID } from '../../core/data/skills';
 import { computeDerivedStats } from '../../core/engine/derivedStats';
@@ -524,6 +525,74 @@ export function LedgerDrawers({ activeTab, slot, onClose }: LedgerDrawersProps) 
                     <div className="text-[10px] opacity-85">
                       {character.xp}/{nextLevelXp} XP
                     </div>
+                  </div>
+                </div>
+
+                {/* Hero Appearance Tint Customization */}
+                <div className="flex flex-wrap items-center justify-between gap-2 border border-[#B8AC92] bg-[#EAE2D3]/65 px-2.5 py-2">
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-display text-[10px] font-bold uppercase tracking-wider text-[#5C5346]">
+                      Hero Cape:
+                    </span>
+                    {['#8B2635', '#2C4D75', '#3A5A40', '#A67C37', '#4A2563', '#1E1B18'].map(
+                      (col) => {
+                        const active = (character.capeColor ?? '#8B2635') === col;
+                        return (
+                          <button
+                            key={col}
+                            type="button"
+                            onClick={() =>
+                              void updateSlot((s) => ({
+                                ...s,
+                                character: { ...s.character, capeColor: col },
+                              }))
+                            }
+                            style={{ backgroundColor: col }}
+                            className={`h-4 w-4 border ${
+                              active
+                                ? 'scale-110 border-[#F7D046] ring-1 ring-[#1E1B18]'
+                                : 'border-[#241C18]'
+                            }`}
+                            title={`Set Hero Cape tint ${col}`}
+                          />
+                        );
+                      }
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-display text-[10px] font-bold uppercase tracking-wider text-[#5C5346]">
+                      Hair:
+                    </span>
+                    {[undefined, '#2B2118', '#C99E4C', '#9E2B3B', '#E8DFCA', '#3E6E52'].map(
+                      (col, idx) => {
+                        const active = character.hairColor === col;
+                        return (
+                          <button
+                            key={col ?? 'default'}
+                            type="button"
+                            onClick={() =>
+                              void updateSlot((s) => ({
+                                ...s,
+                                character: { ...s.character, hairColor: col },
+                              }))
+                            }
+                            style={{ backgroundColor: col ?? '#754C2E' }}
+                            className={`h-4 w-4 border ${
+                              active
+                                ? 'scale-110 border-[#F7D046] ring-1 ring-[#1E1B18]'
+                                : 'border-[#241C18]'
+                            }`}
+                            title={col ? `Set Hair tint ${col}` : 'Racial Default Hair'}
+                          >
+                            {idx === 0 && (
+                              <span className="block text-center font-mono text-[8px] leading-none text-[#F4EFE6]">
+                                •
+                              </span>
+                            )}
+                          </button>
+                        );
+                      }
+                    )}
                   </div>
                 </div>
 
@@ -1101,6 +1170,46 @@ export function LedgerDrawers({ activeTab, slot, onClose }: LedgerDrawersProps) 
                   {bioMode ? 'Chronicle Log' : 'Read Full Biography'}
                 </button>
               </div>
+
+              {Object.values(character.racialQuests ?? {}).length > 0 && (
+                <div className="space-y-1.5 border border-[#A67C37]/70 bg-[#EAE2D3]/70 p-2.5">
+                  <div className="font-display text-[11px] font-bold uppercase tracking-wider text-[#7A5C29]">
+                    Bloodline &amp; Kingdom Quests
+                  </div>
+                  {Object.values(character.racialQuests ?? {}).map((prog) => {
+                    const q = RACIAL_QUEST_BY_ID[prog.questId];
+                    if (!q) return null;
+                    const st = q.stages[prog.stage];
+                    return (
+                      <div
+                        key={q.id}
+                        className="flex items-center justify-between border border-[#C8BFA8] bg-[#F4EFE6] px-2.5 py-1.5 text-xs"
+                      >
+                        <div>
+                          <div className="font-semibold text-[#1E1B18]">
+                            {q.questName}{' '}
+                            <span className="font-mono text-[10px] text-[#5C5346]">
+                              ({q.npcName})
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-[#5C5346]">
+                            {prog.completed
+                              ? `Completed — Earned "${q.rewardTitle}"`
+                              : `Stage ${prog.stage + 1}/2: ${st?.description ?? ''}`}
+                          </div>
+                        </div>
+                        <span
+                          className={`font-mono text-[10px] font-bold uppercase ${
+                            prog.completed ? 'text-[#3A5A40]' : 'text-[#8B2635]'
+                          }`}
+                        >
+                          {prog.completed ? 'Done' : 'Active'}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
 
               {bioMode ? (
                 <div className="parchment-scroll max-h-[55vh] space-y-4 overflow-y-auto border border-[#B8AC92] bg-[#EAE2D3]/45 p-5">

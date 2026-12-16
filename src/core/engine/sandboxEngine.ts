@@ -10,6 +10,7 @@ import type {
   WorldEventKind,
   WorldEventState,
 } from '../types/saveSlot';
+import { hasHomelandBlessing } from '../data/races';
 import { getInventoryWeight, mergeInventoryItem } from './worldActions';
 
 export const CHEST_DEED_PRICE = 150;
@@ -26,16 +27,29 @@ export function getPropertyState(slot: SaveSlotData): PropertyState {
   );
 }
 
+export function getPropertyDeedPrice(
+  slot: SaveSlotData,
+  basePrice: number
+): number {
+  return hasHomelandBlessing(
+    slot.character.race,
+    slot.worldState.currentLocationId
+  )
+    ? Math.round(basePrice * 0.5)
+    : basePrice;
+}
+
 export function buyStorageChestDeed(slot: SaveSlotData): SaveSlotData {
   const prop = getPropertyState(slot);
-  if (prop.chestUnlocked || slot.inventory.gold < CHEST_DEED_PRICE) return slot;
+  const price = getPropertyDeedPrice(slot, CHEST_DEED_PRICE);
+  if (prop.chestUnlocked || slot.inventory.gold < price) return slot;
 
   return {
     ...slot,
     updatedAt: new Date().toISOString(),
     inventory: {
       ...slot.inventory,
-      gold: slot.inventory.gold - CHEST_DEED_PRICE,
+      gold: slot.inventory.gold - price,
     },
     property: {
       ...prop,
@@ -48,7 +62,7 @@ export function buyStorageChestDeed(slot: SaveSlotData): SaveSlotData {
         hour: slot.worldState.hour,
         locationId: slot.worldState.currentLocationId,
         category: 'milestone' as const,
-        text: `Purchased a Storage Chest Deed for ${CHEST_DEED_PRICE}g.`,
+        text: `Purchased a Storage Chest Deed for ${price}g.`,
       },
       ...slot.chronicles,
     ].slice(0, 100),
@@ -57,14 +71,15 @@ export function buyStorageChestDeed(slot: SaveSlotData): SaveSlotData {
 
 export function buyPlayerStallDeed(slot: SaveSlotData): SaveSlotData {
   const prop = getPropertyState(slot);
-  if (prop.stallOwned || slot.inventory.gold < STALL_DEED_PRICE) return slot;
+  const price = getPropertyDeedPrice(slot, STALL_DEED_PRICE);
+  if (prop.stallOwned || slot.inventory.gold < price) return slot;
 
   return {
     ...slot,
     updatedAt: new Date().toISOString(),
     inventory: {
       ...slot.inventory,
-      gold: slot.inventory.gold - STALL_DEED_PRICE,
+      gold: slot.inventory.gold - price,
     },
     property: {
       ...prop,
@@ -77,7 +92,7 @@ export function buyPlayerStallDeed(slot: SaveSlotData): SaveSlotData {
         hour: slot.worldState.hour,
         locationId: slot.worldState.currentLocationId,
         category: 'milestone' as const,
-        text: `Purchased a Merchant Stall Deed for ${STALL_DEED_PRICE}g. Stocked goods will sell to townsfolk daily.`,
+        text: `Purchased a Merchant Stall Deed for ${price}g. Stocked goods will sell to townsfolk daily.`,
       },
       ...slot.chronicles,
     ].slice(0, 100),

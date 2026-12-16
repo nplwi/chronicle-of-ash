@@ -27,6 +27,9 @@ export interface PlayerChibiState {
   hasShield?: boolean;
   weaponEnchantment?: EnchantmentKind | null;
   isSneaking?: boolean;
+  isHero?: boolean;
+  capeColor?: string;
+  hairColor?: string;
 }
 
 interface RacePalette {
@@ -528,6 +531,27 @@ export function drawChibiPlayer(
     ctx.globalAlpha = 0.72;
   }
 
+  const anatomy = getRaceAnatomy(player.race);
+
+  // Flowing Hero Scarf/Cape behind shoulders (Player Only)
+  if (player.isHero) {
+    const capeCol = player.capeColor ?? '#8B2635';
+    const flutter = player.isMoving ? Math.sin(timeMs / 95) * 2 : Math.sin(timeMs / 320) * 0.7;
+    const capeX =
+      player.facing === 'right'
+        ? Math.round(player.x - 8 - flutter)
+        : player.facing === 'left'
+          ? Math.round(player.x + 2 + flutter)
+          : Math.round(player.x - 6);
+    const capeY = Math.round(player.y - player.z - 5 + (anatomy.headY + 11) * 0.3);
+    ctx.fillStyle = '#14100E';
+    ctx.fillRect(capeX - 1, capeY - 1, 14, 13);
+    ctx.fillStyle = capeCol;
+    ctx.fillRect(capeX, capeY, 12, 11);
+    ctx.fillStyle = '#F7D046';
+    ctx.fillRect(capeX + 1, capeY, 10, 1); // warm gold shoulder rim
+  }
+
   drawChibiBase(
     ctx,
     player.x,
@@ -538,6 +562,9 @@ export function drawChibiPlayer(
     timeMs,
     {
       ...pal,
+      hair: player.isHero && player.hairColor ? player.hairColor : pal.hair,
+      hairLight:
+        player.isHero && player.hairColor ? player.hairColor : pal.hairLight,
       tunic,
       tunicShade,
     },
@@ -548,7 +575,17 @@ export function drawChibiPlayer(
     }
   );
 
-  const anatomy = getRaceAnatomy(player.race);
+  // Ornate Gilded Waist Belt & Clasp (Player Only)
+  if (player.isHero) {
+    const bx = Math.round(player.x - 5);
+    const by = Math.round(player.y - player.z + 2);
+    ctx.fillStyle = '#241C18';
+    ctx.fillRect(bx - 1, by, 12, 3);
+    ctx.fillStyle = '#C99E4C';
+    ctx.fillRect(bx, by + 1, 10, 1);
+    ctx.fillStyle = '#FFFDF5';
+    ctx.fillRect(Math.round(player.x - 1), by, 2, 3);
+  }
 
   // Off-hand shield (anchored to race body width)
   if (player.hasShield) {
@@ -1048,16 +1085,36 @@ export function drawChibiGuard(
   y: number,
   hasTorch: boolean,
   isHostile: boolean,
-  timeMs: number
+  timeMs: number,
+  race: RaceId = 'human'
 ) {
-  drawChibiBase(ctx, x, y, 0, 'down', true, timeMs, {
-    skin: '#F0C8A0',
-    skinShade: '#D1A075',
-    hair: '#8A847D',
-    hairLight: '#C9C4BA',
-    tunic: isHostile ? '#A62C3B' : '#3B6291',
-    tunicShade: isHostile ? '#6E1A24' : '#243F61',
-  });
+  if (race !== 'human') {
+    drawChibiPlayer(
+      ctx,
+      {
+        x,
+        y,
+        z: 0,
+        facing: 'down',
+        isMoving: true,
+        race,
+        equippedTool: race === 'elf' ? 'bow' : race === 'ogre' || race === 'minotaur' ? 'axe' : 'sword',
+        attackProgress: 0,
+        bodyArmorTier: 'iron',
+        hasShield: race !== 'elf',
+      },
+      timeMs
+    );
+  } else {
+    drawChibiBase(ctx, x, y, 0, 'down', true, timeMs, {
+      skin: '#F0C8A0',
+      skinShade: '#D1A075',
+      hair: '#8A847D',
+      hairLight: '#C9C4BA',
+      tunic: isHostile ? '#A62C3B' : '#3B6291',
+      tunicShade: isHostile ? '#6E1A24' : '#243F61',
+    });
+  }
 
   if (hasTorch) {
     const tx = Math.round(x + 8);

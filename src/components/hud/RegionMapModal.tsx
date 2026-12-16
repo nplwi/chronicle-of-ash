@@ -1,68 +1,105 @@
-import { Compass, Map as MapIcon, X } from 'lucide-react';
+import { Compass, Map as MapIcon, Skull, X } from 'lucide-react';
+import type { BountyContract } from '../../core/types/saveSlot';
 import { WORLD_ZONES } from '../../core/world/zones';
 
 interface RegionMapModalProps {
   isOpen: boolean;
   currentZoneId: string;
+  bounties?: BountyContract[];
   onClose: () => void;
 }
 
 const TILE_MINI_COLOR: Record<string, string> = {
-  grass: '#7B946B',
-  dirt: '#B59E7E',
-  wilds_path: '#967E5E',
-  fence: '#8A6548',
+  grass: '#6F995B',
+  dirt: '#C49A5B',
+  wilds_path: '#A3988C',
+  fence: '#754C2E',
   wall: '#4F4944',
   tavern_roof: '#8B2635',
-  tavern_wall: '#D6CBB8',
-  tavern_door: '#A67C37',
-  warehouse_roof: '#635243',
-  warehouse_wall: '#B9AE9A',
+  tavern_wall: '#E2D4BC',
+  tavern_door: '#D49B4B',
+  warehouse_roof: '#3F6E58',
+  warehouse_wall: '#C5B8A5',
   kiln: '#D96B27',
-  stall: '#8B2635',
+  stall: '#B53344',
+  water: '#3E7A9E',
 };
 
-const SETTLEMENT_NODES = [
-  { id: 'ironhold', name: 'Ironhold', desc: 'Dwarven Fortress (North)' },
-  { id: 'ashford_outskirts', name: 'Ashford', desc: 'Human Border Town (Center)' },
-  { id: 'sylvanreach', name: 'Sylvanreach', desc: 'Elven Canopy (East)' },
-  { id: 'shadowport', name: 'Shadowport', desc: 'Black-Market Harbor (South)' },
+interface MapNode {
+  id: string;
+  name: string;
+  sub: string;
+  x: number;
+  y: number;
+  kind: 'settlement' | 'wilds' | 'dungeon' | 'jail';
+}
+
+const CARTOGRAPHY_NODES: MapNode[] = [
+  { id: 'ironhold', name: 'Ironhold', sub: 'Dwarven Peaks', x: 140, y: 52, kind: 'settlement' },
+  { id: 'ashford_outskirts', name: 'Ashford', sub: 'Border Town', x: 140, y: 155, kind: 'settlement' },
+  { id: 'town_jail', name: 'Town Jail', sub: 'Sub-Keep', x: 64, y: 120, kind: 'jail' },
+  { id: 'sylvanreach', name: 'Sylvanreach', sub: 'Elven Canopy', x: 245, y: 80, kind: 'settlement' },
+  { id: 'shadowport', name: 'Shadowport', sub: 'Smuggler Harbor', x: 140, y: 266, kind: 'settlement' },
+  { id: 'ashford_sewers', name: 'Ashford Sewers', sub: 'Lv. 1–5', x: 215, y: 205, kind: 'wilds' },
+  { id: 'whispering_woods', name: 'Whispering Woods', sub: 'Lv. 5–15', x: 285, y: 155, kind: 'wilds' },
+  { id: 'forgotten_crypt', name: 'Forgotten Crypt', sub: '5-Floor Dungeon', x: 300, y: 102, kind: 'dungeon' },
+  { id: 'scorched_crags', name: 'Scorched Crags', sub: 'Lv. 15–30', x: 375, y: 195, kind: 'wilds' },
+  { id: 'abyssal_sanctum', name: 'Abyssal Sanctum', sub: '5-Floor Dungeon', x: 392, y: 132, kind: 'dungeon' },
+  { id: 'abyssal_rift', name: 'Abyssal Rift', sub: 'Lv. 30+', x: 405, y: 266, kind: 'wilds' },
 ];
 
-const WILDERNESS_CHAIN = [
-  { id: 'ashford_sewers', name: 'Ashford Sewers', lvl: 'Lv. 1–5' },
-  { id: 'whispering_woods', name: 'Whispering Woods', lvl: 'Lv. 5–15' },
-  { id: 'scorched_crags', name: 'Scorched Crags', lvl: 'Lv. 15–30' },
-  { id: 'abyssal_rift', name: 'Abyssal Rift', lvl: 'Lv. 30+' },
+const CARTOGRAPHY_ROADS: [string, string][] = [
+  ['ironhold', 'ashford_outskirts'],
+  ['ashford_outskirts', 'sylvanreach'],
+  ['ashford_outskirts', 'shadowport'],
+  ['ashford_outskirts', 'town_jail'],
+  ['ashford_outskirts', 'ashford_sewers'],
+  ['ashford_outskirts', 'whispering_woods'],
+  ['ashford_sewers', 'whispering_woods'],
+  ['whispering_woods', 'forgotten_crypt'],
+  ['whispering_woods', 'scorched_crags'],
+  ['scorched_crags', 'abyssal_sanctum'],
+  ['scorched_crags', 'abyssal_rift'],
 ];
 
 export function RegionMapModal({
   isOpen,
   currentZoneId,
+  bounties = [],
   onClose,
 }: RegionMapModalProps) {
   if (!isOpen) return null;
 
+  const normalizedZoneId = currentZoneId.startsWith('dungeon_forgotten_crypt')
+    ? 'forgotten_crypt'
+    : currentZoneId.startsWith('dungeon_abyssal_sanctum')
+      ? 'abyssal_sanctum'
+      : currentZoneId;
+
   const zone = WORLD_ZONES[currentZoneId] ?? WORLD_ZONES.ashford_outskirts;
-  const cellSize = Math.max(6, Math.floor(300 / Math.max(zone.cols, zone.rows)));
+  const cellSize = Math.max(6, Math.floor(260 / Math.max(zone.cols, zone.rows)));
+  const activeBountyZones = new Set(
+    bounties.filter((b) => b.status === 'active').map((b) => b.zoneId)
+  );
+  const nodeMap = new Map(CARTOGRAPHY_NODES.map((n) => [n.id, n]));
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#140F0C]/70 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#140F0C]/75 p-4"
       role="dialog"
       aria-modal="true"
     >
-      <div className="parchment-surface brass-bezel ink-fade-in parchment-scroll max-h-[88vh] w-full max-w-3xl overflow-y-auto">
+      <div className="parchment-surface brass-bezel ink-fade-in parchment-scroll max-h-[90vh] w-full max-w-4xl overflow-y-auto">
         {/* Header */}
         <div className="leather-binding flex items-center justify-between border-b border-[#7A5C29] px-5 py-3.5 text-[#F4EFE6]">
           <div className="flex items-center gap-2.5">
             <MapIcon className="h-4 w-4 text-[#C99E4C]" />
             <div>
               <h2 className="font-display text-base font-bold uppercase tracking-wider text-[#F4EFE6]">
-                Parchment Region Map
+                Atlas of the Grey Marches
               </h2>
               <p className="text-xs italic text-[#C8BFA8]">
-                Current Zone: {zone.name} ({zone.levelRange})
+                Surveyed Position: {zone.name} ({zone.levelRange})
               </p>
             </div>
           </div>
@@ -76,14 +113,14 @@ export function RegionMapModal({
           </button>
         </div>
 
-        <div className="grid grid-cols-1 gap-5 p-5 md:grid-cols-2">
-          {/* Left: Current Zone Minimap */}
-          <div>
+        <div className="grid grid-cols-1 gap-5 p-5 lg:grid-cols-12">
+          {/* Left: Local Survey Minimap */}
+          <div className="lg:col-span-5">
             <h3 className="mb-2 flex items-center gap-1.5 font-display text-xs font-bold uppercase tracking-wider text-[#5C5346]">
               <Compass className="h-3.5 w-3.5 text-[#A67C37]" />
               <span>Local Survey: {zone.name}</span>
             </h3>
-            <div className="inline-block border-2 border-[#C8BFA8] bg-[#EAE2D3] p-2">
+            <div className="inline-block border-2 border-[#7A5C29] bg-[#EAE2D3] p-2">
               <div
                 className="relative"
                 style={{
@@ -101,116 +138,223 @@ export function RegionMapModal({
                         top: ty * cellSize,
                         width: cellSize,
                         height: cellSize,
-                        backgroundColor: TILE_MINI_COLOR[tile] ?? '#7B946B',
+                        backgroundColor: TILE_MINI_COLOR[tile] ?? '#6F995B',
                       }}
                     />
                   ))
                 )}
-
-                {zone.entities.map((ent) => (
+                {zone.entities.map((e) => (
                   <div
-                    key={ent.id}
-                    title={ent.name}
+                    key={e.id}
+                    title={`${e.name} — ${e.subtitle}`}
                     style={{
                       position: 'absolute',
-                      left: ent.tx * cellSize - 3,
-                      top: ent.ty * cellSize - 3,
-                      width: 6,
-                      height: 6,
+                      left: e.tx * cellSize - 2.5,
+                      top: e.ty * cellSize - 2.5,
+                      width: 5,
+                      height: 5,
                     }}
-                    className="rounded-full border border-[#1E1B18] bg-[#F2A649]"
-                  />
-                ))}
-
-                {zone.portals.map((pt) => (
-                  <div
-                    key={pt.id}
-                    title={pt.label}
-                    style={{
-                      position: 'absolute',
-                      left: pt.tx * cellSize - 4,
-                      top: pt.ty * cellSize - 4,
-                      width: 8,
-                      height: 8,
-                    }}
-                    className="border border-[#F4EFE6] bg-[#8B2635]"
+                    className={`rounded-full border border-[#1E1B18] ${
+                      e.kind === 'overland_gate'
+                        ? 'bg-[#D96B27]'
+                        : e.kind === 'bounty_board'
+                          ? 'bg-[#8B2635]'
+                          : e.kind === 'market' || e.kind === 'tavern'
+                            ? 'bg-[#F7D046]'
+                            : 'bg-[#F4EFE6]'
+                    }`}
                   />
                 ))}
               </div>
             </div>
 
-            <div className="mt-2.5 max-h-32 space-y-1 overflow-y-auto border border-[#C8BFA8] bg-[#EAE2D3]/60 p-2 text-[11px] text-[#5C5346]">
-              <div className="font-semibold text-[#1E1B18]">
-                Points of Interest:
-              </div>
-              {zone.entities.map((e) => (
-                <div key={e.id} className="truncate">
-                  &bull; <strong className="text-[#1E1B18]">{e.name}</strong> —{' '}
-                  {e.subtitle}
-                </div>
-              ))}
-              {zone.portals.map((p) => (
-                <div key={p.id} className="truncate text-[#8B2635]">
-                  &rarr; Portal: {p.label}
-                </div>
-              ))}
+            <div className="mt-2.5 flex flex-wrap gap-2 text-[10px] text-[#5C5346]">
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2 w-2 rounded-full bg-[#F7D046] ring-1 ring-[#1E1B18]" />
+                Tavern / Market
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2 w-2 rounded-full bg-[#D96B27] ring-1 ring-[#1E1B18]" />
+                Travel Gate
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2 w-2 rounded-full bg-[#8B2635] ring-1 ring-[#1E1B18]" />
+                Bounty Board
+              </span>
             </div>
           </div>
 
-          {/* Right: World Settlements & Wilderness Connections */}
-          <div className="space-y-4">
-            <div>
-              <h3 className="mb-2 font-display text-xs font-bold uppercase tracking-wider text-[#5C5346]">
-                4 Connected Settlements (Overland Gate)
-              </h3>
-              <div className="space-y-1.5">
-                {SETTLEMENT_NODES.map((node) => {
-                  const active = currentZoneId === node.id;
-                  return (
-                    <div
-                      key={node.id}
-                      className={`border px-3 py-2 text-xs ${
-                        active
-                          ? 'border-[#8B2635] bg-[#8B2635]/10 font-semibold text-[#8B2635]'
-                          : 'border-[#C8BFA8] bg-[#EAE2D3]/60 text-[#1E1B18]'
-                      }`}
-                    >
-                      <div className="flex justify-between">
-                        <span className="font-display">{node.name}</span>
-                        <span className="font-mono text-[10px]">
-                          {active ? 'YOU ARE HERE' : node.desc}
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
+          {/* Right: Hand-Drawn Medieval Parchment Cartography Map */}
+          <div className="lg:col-span-7">
+            <h3 className="mb-2 flex items-center justify-between font-display text-xs font-bold uppercase tracking-wider text-[#5C5346]">
+              <span>Regional Cartography (9 Zones &amp; 2 Dungeons)</span>
+              {activeBountyZones.size > 0 && (
+                <span className="inline-flex items-center gap-1 font-mono text-[10px] text-[#8B2635]">
+                  <Skull className="h-3 w-3" /> Active Bounty Marked
+                </span>
+              )}
+            </h3>
 
-            <div className="border-t border-[#C8BFA8] pt-3">
-              <h3 className="mb-2 font-display text-xs font-bold uppercase tracking-wider text-[#5C5346]">
-                Wilderness Hunting Progression
-              </h3>
-              <div className="space-y-1.5">
-                {WILDERNESS_CHAIN.map((w, idx) => {
-                  const active = currentZoneId === w.id;
+            <div className="relative overflow-hidden border-2 border-[#7A5C29] bg-[#E8DEC9] p-1 shadow-inner">
+              <svg
+                viewBox="0 0 460 310"
+                className="h-auto w-full select-none"
+                role="img"
+                aria-label="Medieval Cartography Map"
+              >
+                {/* Parchment Vignette & Double Ink Border */}
+                <rect
+                  x="4"
+                  y="4"
+                  width="452"
+                  height="302"
+                  fill="#EFE5D0"
+                  stroke="#5C4430"
+                  strokeWidth="1.5"
+                />
+                <rect
+                  x="8"
+                  y="8"
+                  width="444"
+                  height="294"
+                  fill="none"
+                  stroke="#8C7355"
+                  strokeWidth="0.75"
+                  strokeDasharray="4 2"
+                />
+
+                {/* Hand-drawn Terrain Illustrations */}
+                {/* Northern Peaks (Ironhold) */}
+                <path
+                  d="M95 36 L110 16 L124 36 M152 38 L168 14 L184 38 M180 38 L192 22 L205 38"
+                  fill="none"
+                  stroke="#6E6559"
+                  strokeWidth="1.5"
+                />
+                {/* Southern Harbor Coastline & River */}
+                <path
+                  d="M8 248 Q65 236 105 262 T205 295"
+                  fill="none"
+                  stroke="#4E7AA8"
+                  strokeWidth="2.5"
+                  opacity="0.65"
+                />
+                <path
+                  d="M96 168 Q92 208 112 246"
+                  fill="none"
+                  stroke="#4E7AA8"
+                  strokeWidth="1.5"
+                  opacity="0.55"
+                />
+                {/* Eastern Forest Canopies */}
+                <g fill="none" stroke="#3A5A40" strokeWidth="1.3" opacity="0.75">
+                  <circle cx="245" cy="54" r="6" />
+                  <circle cx="255" cy="58" r="5" />
+                  <circle cx="272" cy="128" r="6" />
+                  <circle cx="283" cy="132" r="5" />
+                  <circle cx="312" cy="175" r="6" />
+                </g>
+
+                {/* Compass Rose */}
+                <g transform="translate(36, 36)" stroke="#5C4430" fill="#8B2635">
+                  <circle cx="0" cy="0" r="14" fill="none" strokeWidth="1" />
+                  <polygon points="0,-16 3,-3 0,-5 -3,-3" />
+                  <polygon points="0,16 3,3 0,5 -3,3" fill="#5C4430" />
+                  <polygon points="16,0 3,3 5,0 3,-3" fill="#5C4430" />
+                  <polygon points="-16,0 -3,3 -5,0 -3,-3" fill="#5C4430" />
+                  <text
+                    x="0"
+                    y="-19"
+                    textAnchor="middle"
+                    fontSize="8"
+                    fontWeight="bold"
+                    fill="#1E1B18"
+                    stroke="none"
+                  >
+                    N
+                  </text>
+                </g>
+
+                {/* Inked Trade Roads */}
+                {CARTOGRAPHY_ROADS.map(([fromId, toId]) => {
+                  const a = nodeMap.get(fromId);
+                  const b = nodeMap.get(toId);
+                  if (!a || !b) return null;
                   return (
-                    <div
-                      key={w.id}
-                      className={`flex items-center justify-between border px-3 py-1.5 text-xs ${
-                        active
-                          ? 'border-[#8B2635] bg-[#8B2635]/10 font-semibold text-[#8B2635]'
-                          : 'border-[#C8BFA8] bg-[#EAE2D3]/45 text-[#1E1B18]'
-                      }`}
-                    >
-                      <span>
-                        {idx + 1}. {w.name}
-                      </span>
-                      <span className="font-mono text-[11px]">{w.lvl}</span>
-                    </div>
+                    <line
+                      key={`${fromId}-${toId}`}
+                      x1={a.x}
+                      y1={a.y}
+                      x2={b.x}
+                      y2={b.y}
+                      stroke="#6E4E32"
+                      strokeWidth="1.6"
+                      strokeDasharray="4 3"
+                    />
                   );
                 })}
-              </div>
+
+                {/* Zone & Dungeon Nodes */}
+                {CARTOGRAPHY_NODES.map((node) => {
+                  const isCurrent = node.id === normalizedZoneId;
+                  const hasBounty = activeBountyZones.has(node.id);
+                  const fill =
+                    node.kind === 'settlement'
+                      ? '#A67C37'
+                      : node.kind === 'dungeon'
+                        ? '#54121B'
+                        : node.kind === 'jail'
+                          ? '#59606B'
+                          : '#3A5A40';
+
+                  return (
+                    <g key={node.id} transform={`translate(${node.x}, ${node.y})`}>
+                      {isCurrent && (
+                        <circle
+                          r="12"
+                          fill="none"
+                          stroke="#8B2635"
+                          strokeWidth="2"
+                          strokeDasharray="3 2"
+                        />
+                      )}
+                      {hasBounty && (
+                        <circle
+                          r="10"
+                          fill="rgba(217, 107, 39, 0.25)"
+                          stroke="#D96B27"
+                          strokeWidth="1.5"
+                        />
+                      )}
+                      <circle
+                        r={node.kind === 'settlement' ? 6 : 4.5}
+                        fill={isCurrent ? '#8B2635' : fill}
+                        stroke="#1E1B18"
+                        strokeWidth="1.5"
+                      />
+                      <text
+                        x="0"
+                        y={node.kind === 'settlement' ? 16 : 14}
+                        textAnchor="middle"
+                        fontSize="8.5"
+                        fontWeight="bold"
+                        fill="#1E1B18"
+                      >
+                        {node.name}
+                      </text>
+                      <text
+                        x="0"
+                        y={node.kind === 'settlement' ? 24 : 22}
+                        textAnchor="middle"
+                        fontSize="7"
+                        fill="#5C5346"
+                      >
+                        {node.sub}
+                      </text>
+                    </g>
+                  );
+                })}
+              </svg>
             </div>
           </div>
         </div>

@@ -1161,6 +1161,7 @@ export function GameHud({ slot }: GameHudProps) {
         <RegionMapModal
           isOpen={mapOpen}
           currentZoneId={worldState.currentLocationId}
+          bounties={slot.bounties}
           onClose={() => setMapOpen(false)}
         />
       </ModalErrorBoundary>

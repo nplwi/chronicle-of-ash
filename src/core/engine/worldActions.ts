@@ -1090,3 +1090,53 @@ export function applyLocationAction(
     chronicleText: `${slot.character.name} spent ${action.hoursCost}h on ${action.label.toLowerCase()}.`,
   });
 }
+
+export type InventorySortKey = 'type' | 'value_desc' | 'rarity' | 'name';
+
+const QUALITY_RANK: Record<string, number> = {
+  Masterwork: 4,
+  Fine: 3,
+  Standard: 2,
+  Crude: 1,
+};
+
+const CATEGORY_ORDER: Record<string, number> = {
+  weapon: 1,
+  tool: 2,
+  armor: 3,
+  clothing: 4,
+  consumable: 5,
+  material: 6,
+  book: 7,
+  misc: 8,
+};
+
+export function sortInventoryItems<
+  T extends {
+    name: string;
+    category: string;
+    sellPrice?: number;
+    tier?: number;
+    quality?: string;
+  },
+>(items: T[], sortBy: InventorySortKey): T[] {
+  const copy = [...items];
+  copy.sort((a, b) => {
+    if (sortBy === 'value_desc') {
+      return (b.sellPrice ?? 0) - (a.sellPrice ?? 0) || a.name.localeCompare(b.name);
+    }
+    if (sortBy === 'rarity') {
+      const ra = (a.tier ?? 1) * 10 + (a.quality ? (QUALITY_RANK[a.quality] ?? 0) : 0);
+      const rb = (b.tier ?? 1) * 10 + (b.quality ? (QUALITY_RANK[b.quality] ?? 0) : 0);
+      return rb - ra || a.name.localeCompare(b.name);
+    }
+    if (sortBy === 'name') {
+      return a.name.localeCompare(b.name);
+    }
+    return (
+      (CATEGORY_ORDER[a.category] ?? 9) - (CATEGORY_ORDER[b.category] ?? 9) ||
+      a.name.localeCompare(b.name)
+    );
+  });
+  return copy;
+}

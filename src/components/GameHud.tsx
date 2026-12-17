@@ -58,6 +58,7 @@ import {
 } from './hud/PixelPreviews';
 import { RegionMapModal } from './hud/RegionMapModal';
 import { GameWorldCanvas } from './world/GameWorldCanvas';
+import { FishingMiniGame } from './world/FishingMiniGame';
 import { InteractionModal } from './world/InteractionModal';
 import { MetamorphosisCutscene } from './world/MetamorphosisCutscene';
 
@@ -158,6 +159,7 @@ export function GameHud({ slot }: GameHudProps) {
     fromRace: RaceId;
     toRace: RaceId;
   } | null>(null);
+  const [fishingEntity, setFishingEntity] = useState<WorldEntity | null>(null);
   const [hoveredQuickSlot, setHoveredQuickSlot] = useState<{
     title: string;
     tag: string;
@@ -448,6 +450,7 @@ export function GameHud({ slot }: GameHudProps) {
         playerName={character.name}
         isModalOpen={
           Boolean(activeEntity) ||
+          Boolean(fishingEntity) ||
           Boolean(drawerTab) ||
           mapOpen ||
           Boolean(metamorphosisCutscene)
@@ -493,7 +496,13 @@ export function GameHud({ slot }: GameHudProps) {
               'Assisted an overland Guard Patrol in a wilderness skirmish (+6g, +2 Renown).',
           });
         }}
-        onInteractEntity={(entity) => setActiveEntity(entity)}
+        onInteractEntity={(entity) => {
+          if (entity.kind === 'fishing_spot') {
+            setFishingEntity(entity);
+          } else {
+            setActiveEntity(entity);
+          }
+        }}
         onStrikeEntity={handleStrikeEntity}
         onNearbyEntityChange={setNearbyEntity}
         onZoneTransition={(id, name) => void changeZone(id, name)}
@@ -1247,6 +1256,15 @@ export function GameHud({ slot }: GameHudProps) {
           }
         />
       </ModalErrorBoundary>
+
+      {fishingEntity && (
+        <FishingMiniGame
+          entity={fishingEntity}
+          slot={slot}
+          onApplyOutcome={applyOutcome}
+          onClose={() => setFishingEntity(null)}
+        />
+      )}
 
       {metamorphosisCutscene && (
         <MetamorphosisCutscene

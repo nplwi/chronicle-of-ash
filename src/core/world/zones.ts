@@ -1,3 +1,4 @@
+import { ANCIENT_OBELISKS } from '../data/obelisks';
 import {
   TILE_SIZE,
   type TileType,
@@ -903,5 +904,36 @@ for (const zone of Object.values(WORLD_ZONES)) {
     if (targetZone) {
       clear3x3Around(targetZone, portal.targetSpawnTx, portal.targetSpawnTy);
     }
+  }
+}
+
+const OBELISK_COORDS: Record<string, { tx: number; ty: number }> = {
+  ashford_outskirts: { tx: 5.5, ty: 6.5 },
+  whispering_woods: { tx: 5.5, ty: 10.5 },
+  scorched_crags: { tx: 4.5, ty: 2.5 },
+  abyssal_rift: { tx: 20.5, ty: 2.5 },
+  ironhold: { tx: 5.5, ty: 42.5 },
+  sylvanreach: { tx: 54.5, ty: 38.5 },
+  nocturnia: { tx: 54.5, ty: 36.5 },
+  grog_krag: { tx: 52.5, ty: 36.5 },
+  ignis_abyss: { tx: 11.5, ty: 35.5 },
+  shadowport: { tx: 19.5, ty: 10.5 },
+};
+
+for (const ob of ANCIENT_OBELISKS) {
+  const z = WORLD_ZONES[ob.zoneId];
+  const pos = OBELISK_COORDS[ob.zoneId];
+  if (z && pos) {
+    clear3x3Around(z, pos.tx, pos.ty);
+    z.entities.push({
+      id: ob.id,
+      kind: 'ancient_obelisk',
+      name: ob.name,
+      subtitle: `Ancient Relic (${ob.bonusLabel}) — Inspect [E]`,
+      tx: pos.tx,
+      ty: pos.ty,
+      strikeable: false,
+      solidRadius: 10,
+    });
   }
 }

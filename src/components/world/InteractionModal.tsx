@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { sfxEngine } from '../../core/audio/sfxEngine';
 import { ITEM_TEMPLATES } from '../../core/data/items';
+import { awakenAncientObelisk, OBELISK_BY_ID } from '../../core/data/obelisks';
 import { COOKING_RECIPES, cookMeal } from '../../core/engine/cookingEngine';
 import { DUNGEON_DEFS } from '../../core/engine/dungeonEngine';
 import {
@@ -2747,6 +2748,43 @@ export function InteractionModal({
               </div>
             </div>
           )}
+
+          {entity.kind === 'ancient_obelisk' && (() => {
+            const ob = OBELISK_BY_ID[entity.id];
+            if (!ob) return null;
+            const isAwakened = (character.awakenedObelisks ?? []).includes(ob.id);
+            return (
+              <div className="space-y-3">
+                <div className="border border-[#A67C37] bg-[#EAE2D3] p-3 text-xs">
+                  <div className="font-display text-sm font-bold text-[#1E1B18]">
+                    {ob.loreTitle}
+                  </div>
+                  <p className="mt-1.5 font-fell italic text-[#3A332C]">
+                    &ldquo;{ob.loreText}&rdquo;
+                  </p>
+                  <div className="mt-2 font-mono text-[11px] font-bold text-[#3A5A40]">
+                    Permanent Blessing: {ob.bonusLabel}
+                  </div>
+                </div>
+                {isAwakened ? (
+                  <div className="border border-[#3A5A40] bg-[#3A5A40]/15 p-2.5 text-center font-mono text-xs font-bold text-[#3A5A40]">
+                    Obelisk Awakened &middot; Blessing Active
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      sfxEngine.playLevelUp();
+                      await onUpdateSlot((s) => awakenAncientObelisk(s, ob.id));
+                    }}
+                    className="w-full border border-[#A67C37] bg-[#1E1B18] px-4 py-2 text-xs font-semibold uppercase tracking-wider text-[#F4EFE6] hover:bg-[#3A5A40]"
+                  >
+                    Awaken Obelisk ({ob.bonusLabel})
+                  </button>
+                )}
+              </div>
+            );
+          })()}
 
           {entity.kind === 'racial_quest_npc' && (() => {
             const quest = RACIAL_QUEST_BY_NPC_ID[entity.id];

@@ -67,6 +67,7 @@ export interface CharacterState {
   laborCounts?: Partial<Record<LaborKind, number>>;
   trainingQuests?: Record<string, TrainingQuestProgress>;
   racialQuests?: Record<string, RacialQuestProgress>;
+  awakenedObelisks?: string[];
   monsterKills?: number;
   hotbar?: (string | null)[];
   skillHotbar?: (string | null)[];

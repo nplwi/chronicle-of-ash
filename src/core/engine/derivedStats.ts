@@ -1,3 +1,4 @@
+import { OBELISK_BY_ID } from '../data/obelisks';
 import { getKingdomSovereignty, hasHomelandBlessing } from '../data/races';
 import type { EnchantmentKind, SaveSlotData, StatKey } from '../types/saveSlot';
 
@@ -197,6 +198,14 @@ export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
     magicDamage *= 0.85;
   }
 
+  const obeliskCritBonus = (slot.character.awakenedObelisks ?? []).reduce(
+    (sum, id) => {
+      const ob = OBELISK_BY_ID[id];
+      return ob && ob.bonusType === 'critPct' ? sum + ob.bonusValue : sum;
+    },
+    0
+  );
+
   const critChancePct = Math.min(
     75,
     Math.round(
@@ -206,6 +215,7 @@ export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
         swordLvl * 0.3 +
         gearCritPct +
         buffCrit +
+        obeliskCritBonus +
         (hasLyraAura ? 10 : 0) +
         (race === 'goblin' ? 8 : 0)) *
         10

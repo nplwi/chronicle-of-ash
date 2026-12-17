@@ -587,6 +587,23 @@ export function drawWorldProp(
     ctx.fillRect(cx - 6, cy - 4, 12, 7);
     ctx.fillStyle = '#F7D046';
     ctx.fillRect(cx - 3, cy - 2, 6, 4);
+  } else if (entity.kind === 'ancient_obelisk') {
+    // Glowing Runic Ancient Obelisk
+    ctx.fillStyle = 'rgba(20, 14, 10, 0.35)';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + 8, 12, 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#14100E';
+    ctx.fillRect(cx - 9, cy - 28, 18, 34);
+    ctx.fillRect(cx - 6, cy - 33, 12, 6);
+    ctx.fillStyle = '#5C5754';
+    ctx.fillRect(cx - 7, cy - 26, 14, 30);
+    ctx.fillRect(cx - 4, cy - 31, 8, 5);
+    const pulse = Math.floor(timeMs / 260) % 2 === 0;
+    ctx.fillStyle = pulse ? '#4FD1C5' : '#F7D046';
+    ctx.fillRect(cx - 2, cy - 22, 4, 5);
+    ctx.fillRect(cx - 2, cy - 13, 4, 6);
+    ctx.fillRect(cx - 2, cy - 4, 4, 4);
   }
 
   if (isHighlighted) {

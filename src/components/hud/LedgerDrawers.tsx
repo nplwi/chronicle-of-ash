@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { sfxEngine } from '../../core/audio/sfxEngine';
 import { ITEM_TEMPLATES } from '../../core/data/items';
+import { ANCIENT_OBELISKS } from '../../core/data/obelisks';
 import { RACIAL_QUEST_BY_ID } from '../../core/data/quests';
 import { RACE_BY_ID } from '../../core/data/races';
 import { SKILL_BY_ID } from '../../core/data/skills';
@@ -25,7 +26,9 @@ import {
   formatGold,
   getInventoryWeight,
   resolveSkillAndItemHotbars,
+  sortInventoryItems,
   xpToNextLevel,
+  type InventorySortKey,
 } from '../../core/engine/worldActions';
 import {
   getTierBorderColor,
@@ -134,6 +137,11 @@ export function LedgerDrawers({ activeTab, slot, onClose }: LedgerDrawersProps) 
   });
   const tooltipRef = useRef<HTMLDivElement | null>(null);
   const [bioMode, setBioMode] = useState(false);
+  const [packFilter, setPackFilter] = useState<
+    'all' | 'weapon' | 'armor' | 'consumable' | 'material' | 'misc'
+  >('all');
+  const [packSort, setPackSort] = useState<InventorySortKey | 'none'>('none');
+  const [packSearch, setPackSearch] = useState('');
   const [selectedQuickSlotIdx, setSelectedQuickSlotIdx] = useState<
     number | null
   >(null);
@@ -205,6 +213,15 @@ export function LedgerDrawers({ activeTab, slot, onClose }: LedgerDrawersProps) 
     if (activeTab !== 'inventory') return;
     const items = slot?.inventory?.items ?? [];
     const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT')
+      ) {
+        return;
+      }
       if (!['1', '2', '3', '4'].includes(e.key)) return;
       if (!hoveredItem) return;
       const inPack = items.some((i) => i.id === hoveredItem.id);
@@ -902,7 +919,7 @@ export function LedgerDrawers({ activeTab, slot, onClose }: LedgerDrawersProps) 
 
               {/* Compact 9-Column Square Slot Grid */}
               <div className="border-t border-[#B8AC92] pt-3">
-                <div className="mb-2 flex items-center justify-between">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                   <h4 className="font-display text-xs font-bold uppercase tracking-widest text-[#5C5346]">
                     Carried Pack ({inventory.items.length} slots)
                   </h4>
@@ -911,10 +928,98 @@ export function LedgerDrawers({ activeTab, slot, onClose }: LedgerDrawersProps) 
                   </span>
                 </div>
 
+                {/* Filter Chips, Auto-Sort & Search Toolbar */}
+                <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 border border-[#B8AC92] bg-[#EAE2D3]/70 p-2">
+                  <div className="flex flex-wrap gap-1">
+                    {(
+                      [
+                        ['all', 'All'],
+                        ['weapon', 'Weapon'],
+                        ['armor', 'Armor'],
+                        ['consumable', 'Consumable'],
+                        ['material', 'Material'],
+                        ['misc', 'Misc/Book'],
+                      ] as const
+                    ).map(([key, label]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => setPackFilter(key)}
+                        className={`border px-2 py-0.5 font-mono text-[10px] font-bold uppercase transition-colors ${
+                          packFilter === key
+                            ? 'border-[#A67C37] bg-[#1E1B18] text-[#F4EFE6]'
+                            : 'border-[#C8BFA8] bg-[#F4EFE6] text-[#5C5346] hover:border-[#A67C37]'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={packSearch}
+                      onChange={(e) => setPackSearch(e.target.value)}
+                      placeholder="Search pack..."
+                      className="w-28 border border-[#B8AC92] bg-[#F4EFE6] px-2 py-0.5 font-mono text-[11px] text-[#1E1B18] placeholder:text-[#8C7F6A] focus:border-[#A67C37] focus:outline-none"
+                    />
+                    <select
+                      value={packSort}
+                      onChange={(e) => {
+                        const val = e.target.value as InventorySortKey | 'none';
+                        setPackSort(val);
+                        if (val !== 'none') {
+                          void updateSlot((s) => ({
+                            ...s,
+                            inventory: {
+                              ...s.inventory,
+                              items: sortInventoryItems(s.inventory.items, val),
+                            },
+                          }));
+                        }
+                      }}
+                      aria-label="Auto-Sort Inventory"
+                      className="border border-[#B8AC92] bg-[#F4EFE6] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#1E1B18] focus:border-[#A67C37] focus:outline-none"
+                    >
+                      <option value="none">Sort: Manual</option>
+                      <option value="type">Sort: Type</option>
+                      <option value="value_desc">Sort: Value (High-Low)</option>
+                      <option value="rarity">Sort: Rarity</option>
+                      <option value="name">Sort: Name (A-Z)</option>
+                    </select>
+                  </div>
+                </div>
+
                 {(() => {
+                  const q = packSearch.trim().toLowerCase();
+                  const filteredItems = safeItems.filter((item) => {
+                    if (packFilter === 'weapon' && item.category !== 'weapon' && item.category !== 'tool') {
+                      return false;
+                    }
+                    if (packFilter === 'armor' && item.category !== 'armor' && item.category !== 'clothing') {
+                      return false;
+                    }
+                    if (packFilter === 'consumable' && item.category !== 'consumable') {
+                      return false;
+                    }
+                    if (packFilter === 'material' && item.category !== 'material') {
+                      return false;
+                    }
+                    if (packFilter === 'misc' && item.category !== 'book' && item.category !== 'misc') {
+                      return false;
+                    }
+                    if (q && !item.name.toLowerCase().includes(q)) {
+                      return false;
+                    }
+                    return true;
+                  });
+                  const displayedItems =
+                    packSort !== 'none'
+                      ? sortInventoryItems(filteredItems, packSort)
+                      : filteredItems;
                   const totalGridSlots = Math.max(
                     27,
-                    Math.ceil(inventory.items.length / 9) * 9
+                    Math.ceil(displayedItems.length / 9) * 9
                   );
                   return (
                     <div
@@ -931,7 +1036,7 @@ export function LedgerDrawers({ activeTab, slot, onClose }: LedgerDrawersProps) 
                     >
                       <div className="grid grid-cols-9 gap-1.5">
                         {Array.from({ length: totalGridSlots }).map((_, idx) => {
-                          const item = inventory.items[idx];
+                          const item = displayedItems[idx];
                           if (!item) {
                             return (
                               <div
@@ -1211,6 +1316,42 @@ export function LedgerDrawers({ activeTab, slot, onClose }: LedgerDrawersProps) 
                 </div>
               )}
 
+              {/* Ancient Obelisks & World Lore Relics Progress */}
+              <div className="space-y-1.5 border border-[#7A5C29]/70 bg-[#EAE2D3]/70 p-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-display text-[11px] font-bold uppercase tracking-wider text-[#7A5C29]">
+                    Ancient Obelisks &amp; World Lore Relics
+                  </span>
+                  <span className="font-mono text-[11px] font-bold text-[#1E1B18]">
+                    {(character.awakenedObelisks ?? []).length} / {ANCIENT_OBELISKS.length} Obelisks Awakened
+                  </span>
+                </div>
+                {(character.awakenedObelisks ?? []).length === 0 ? (
+                  <p className="text-[11px] italic text-[#5C5346]">
+                    Seek glowing runic monoliths across kingdoms and wilds to awaken permanent blessings and lore.
+                  </p>
+                ) : (
+                  <div className="max-h-28 space-y-1 overflow-y-auto pr-1">
+                    {ANCIENT_OBELISKS.filter((ob) =>
+                      (character.awakenedObelisks ?? []).includes(ob.id)
+                    ).map((ob) => (
+                      <div
+                        key={ob.id}
+                        className="border border-[#C8BFA8] bg-[#F4EFE6] px-2.5 py-1 text-[11px]"
+                      >
+                        <div className="flex justify-between font-semibold text-[#1E1B18]">
+                          <span>{ob.loreTitle}</span>
+                          <span className="font-mono text-[10px] text-[#3A5A40]">
+                            {ob.bonusLabel}
+                          </span>
+                        </div>
+                        <div className="italic text-[#5C5346]">{ob.loreText}</div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               {bioMode ? (
                 <div className="parchment-scroll max-h-[55vh] space-y-4 overflow-y-auto border border-[#B8AC92] bg-[#EAE2D3]/45 p-5">
                   <h3 className="text-center font-fell text-2xl text-[#1E1B18]">
@@ -1269,6 +1410,42 @@ export function LedgerDrawers({ activeTab, slot, onClose }: LedgerDrawersProps) 
                   })}
                 </div>
               )}
+
+              {/* Ancient Obelisks & World Lore Relics Progress */}
+              <div className="space-y-1.5 border border-[#7A5C29]/70 bg-[#EAE2D3]/70 p-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-display text-[11px] font-bold uppercase tracking-wider text-[#7A5C29]">
+                    Ancient Obelisks &amp; World Lore Relics
+                  </span>
+                  <span className="font-mono text-[11px] font-bold text-[#1E1B18]">
+                    {(character.awakenedObelisks ?? []).length} / {ANCIENT_OBELISKS.length} Obelisks Awakened
+                  </span>
+                </div>
+                {(character.awakenedObelisks ?? []).length === 0 ? (
+                  <p className="text-[11px] italic text-[#5C5346]">
+                    Seek glowing runic monoliths across kingdoms and wilds to awaken permanent blessings and lore.
+                  </p>
+                ) : (
+                  <div className="max-h-28 space-y-1 overflow-y-auto pr-1">
+                    {ANCIENT_OBELISKS.filter((ob) =>
+                      (character.awakenedObelisks ?? []).includes(ob.id)
+                    ).map((ob) => (
+                      <div
+                        key={ob.id}
+                        className="border border-[#C8BFA8] bg-[#F4EFE6] px-2.5 py-1 text-[11px]"
+                      >
+                        <div className="flex justify-between font-semibold text-[#1E1B18]">
+                          <span>{ob.loreTitle}</span>
+                          <span className="font-mono text-[10px] text-[#3A5A40]">
+                            {ob.bonusLabel}
+                          </span>
+                        </div>
+                        <div className="italic text-[#5C5346]">{ob.loreText}</div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           )}
         </div>

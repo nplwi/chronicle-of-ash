@@ -94,6 +94,7 @@ interface InteractionModalProps {
   onUpdateSlot: (updater: (slot: SaveSlotData) => SaveSlotData) => Promise<void>;
   onDiscoverRace: (raceId: RaceId) => Promise<void>;
   onRetire?: () => Promise<void>;
+  onTriggerMetamorphosis?: (fromRace: RaceId, toRace: RaceId) => void;
 }
 
 const BOOK_STOCK: { key: keyof typeof ITEM_TEMPLATES; basePrice: number }[] = [
@@ -124,6 +125,7 @@ export function InteractionModal({
   onUpdateSlot,
   onDiscoverRace,
   onRetire,
+  onTriggerMetamorphosis,
 }: InteractionModalProps) {
   const [travelNotice, setTravelNotice] = useState<string | null>(null);
   const [stallPriceInput, setStallPriceInput] = useState<number>(15);
@@ -1007,11 +1009,15 @@ export function InteractionModal({
                             type="button"
                             disabled={!check.eligible}
                             onClick={async () => {
+                              const prevRace = character.race;
                               await onUpdateSlot((s) =>
                                 performMetamorphosis(s, rule)
                               );
                               await onDiscoverRace(rule.raceId);
                               onClose();
+                              if (onTriggerMetamorphosis && prevRace !== rule.raceId) {
+                                onTriggerMetamorphosis(prevRace, rule.raceId);
+                              }
                             }}
                             className="border border-[#8B2635] bg-[#8B2635] px-2.5 py-1 font-display text-[11px] font-semibold text-[#F4EFE6] hover:bg-[#721E2A] disabled:opacity-40"
                           >

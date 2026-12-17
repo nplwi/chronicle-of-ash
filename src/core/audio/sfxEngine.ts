@@ -1,3 +1,6 @@
+import type { RaceId } from '../types/saveSlot';
+import { RACE_RITUAL_META } from '../render/metamorphosisAnimations';
+
 const MUTE_KEY = 'chronicle-of-ash:sfx-muted';
 
 class SfxEngine {
@@ -124,6 +127,29 @@ class SfxEngine {
     const notes = [523.25, 659.25, 783.99, 1046.5];
     notes.forEach((freq, idx) => {
       this.playTone(freq, freq, 0.22, 'triangle', 0.09, idx * 0.08);
+    });
+  }
+
+  public playMetamorphosisRitual(fromRace: RaceId, toRace: RaceId) {
+    const fromPitch = RACE_RITUAL_META[fromRace]?.basePitchHz ?? 220;
+    const toPitch = RACE_RITUAL_META[toRace]?.basePitchHz ?? 261.63;
+
+    // Act I (0.0s): Altar Invocation drone + rising seal chime
+    this.playTone(fromPitch * 0.5, fromPitch * 0.75, 0.9, 'sine', 0.07, 0);
+    this.playTone(fromPitch, fromPitch * 1.25, 0.75, 'triangle', 0.06, 0.2);
+
+    // Act II (1.0s): Origin Form Dissolution sweep
+    this.playTone(fromPitch * 1.5, Math.max(45, fromPitch * 0.4), 1.0, 'sawtooth', 0.05, 1.0);
+    this.playTone(fromPitch * 2, fromPitch * 0.5, 0.9, 'triangle', 0.06, 1.15);
+
+    // Act III (2.2s): Target Form Forging climax impact + ascending surge
+    this.playTone(95, 38, 0.45, 'square', 0.1, 2.2);
+    this.playTone(toPitch * 0.5, toPitch * 2, 1.0, 'triangle', 0.08, 2.25);
+
+    // Act IV (3.35s): Bloodline Coronation signature fanfare chord
+    const chord = [toPitch, toPitch * 1.25, toPitch * 1.5, toPitch * 2];
+    chord.forEach((freq, idx) => {
+      this.playTone(freq, freq, 0.55, 'triangle', 0.07, 3.35 + idx * 0.06);
     });
   }
 }

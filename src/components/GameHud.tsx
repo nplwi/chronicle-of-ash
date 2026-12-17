@@ -43,7 +43,7 @@ import {
   isStarvationImmune,
   resolveSkillAndItemHotbars,
 } from '../core/engine/worldActions';
-import type { CompanionStance, SaveSlotData, WeatherType } from '../core/types/saveSlot';
+import type { CompanionStance, RaceId, SaveSlotData, WeatherType } from '../core/types/saveSlot';
 import type { WorldEntity } from '../core/world/ashfordMap';
 import type { MonsterArchetype } from '../core/world/monsters';
 import { useSlotManager } from '../store/useSlotManager';
@@ -59,6 +59,7 @@ import {
 import { RegionMapModal } from './hud/RegionMapModal';
 import { GameWorldCanvas } from './world/GameWorldCanvas';
 import { InteractionModal } from './world/InteractionModal';
+import { MetamorphosisCutscene } from './world/MetamorphosisCutscene';
 
 function formatHour(hour: number): string {
   return `${String(hour).padStart(2, '0')}:00`;
@@ -153,6 +154,10 @@ export function GameHud({ slot }: GameHudProps) {
   const [eventDismissedId, setEventDismissedId] = useState<string | null>(null);
   const [eventCollapsed, setEventCollapsed] = useState(false);
   const [skillCooldowns, setSkillCooldowns] = useState<Record<string, number>>({});
+  const [metamorphosisCutscene, setMetamorphosisCutscene] = useState<{
+    fromRace: RaceId;
+    toRace: RaceId;
+  } | null>(null);
   const [hoveredQuickSlot, setHoveredQuickSlot] = useState<{
     title: string;
     tag: string;
@@ -441,7 +446,12 @@ export function GameHud({ slot }: GameHudProps) {
         estateReturnZone={slot.property?.estateReturnZone}
         estateOwned={Boolean(slot.property?.estateOwned || slot.property?.chestUnlocked)}
         playerName={character.name}
-        isModalOpen={Boolean(activeEntity) || Boolean(drawerTab) || mapOpen}
+        isModalOpen={
+          Boolean(activeEntity) ||
+          Boolean(drawerTab) ||
+          mapOpen ||
+          Boolean(metamorphosisCutscene)
+        }
         onCombatStateChange={setInCombat}
         onSkillCooldownsChange={setSkillCooldowns}
         onSneakChange={setIsSneaking}
@@ -1232,8 +1242,19 @@ export function GameHud({ slot }: GameHudProps) {
           onUpdateSlot={updateSlot}
           onDiscoverRace={(raceId) => discoverRace(raceId, slot.slotId)}
           onRetire={retireActiveCharacter}
+          onTriggerMetamorphosis={(fromRace, toRace) =>
+            setMetamorphosisCutscene({ fromRace, toRace })
+          }
         />
       </ModalErrorBoundary>
+
+      {metamorphosisCutscene && (
+        <MetamorphosisCutscene
+          fromRace={metamorphosisCutscene.fromRace}
+          toRace={metamorphosisCutscene.toRace}
+          onComplete={() => setMetamorphosisCutscene(null)}
+        />
+      )}
 
       {/* PARCHMENT LEDGER DRAWERS ([V], [I], [L]) */}
       <ModalErrorBoundary onReset={() => setDrawerTab(null)}>

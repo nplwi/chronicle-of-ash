@@ -37,8 +37,10 @@ import {
   buyEstateUpgrade,
   buyPlayerStallDeed,
   buyStorageChestDeed,
+  canMarryCompanion,
   cancelStallListing,
   CHEST_DEED_PRICE,
+  COMPANION_GENDER_MAP,
   completeGuildErrand,
   depositToChest,
   dismissCompanion,
@@ -55,6 +57,7 @@ import {
   HIREABLE_COMPANIONS,
   hireCompanion,
   listOnPlayerStall,
+  marryCompanion,
   restInCanopyBed,
   saveLoadoutPreset,
   STALL_DEED_PRICE,
@@ -1069,6 +1072,45 @@ export function InteractionModal({
                 Level, Stat, Skill, and Catalyst requirements to undergo
                 Metamorphosis.
               </p>
+              {!character.genderAdjusted && (
+                <div className="flex flex-wrap items-center justify-between gap-2 border border-[#A67C37] bg-[#EAE2D3]/80 px-3 py-2 text-xs">
+                  <span>
+                    <strong className="font-display text-[#1E1B18]">
+                      Vessel Identity ({(character.gender ?? 'male') === 'male' ? '♂ Male' : '♀ Female'}):
+                    </strong>{' '}
+                    <span className="text-[#5C5346]">One-time bloodline adjustment</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextGender = (character.gender ?? 'male') === 'male' ? 'female' : 'male';
+                      sfxEngine.playPageTurn();
+                      void onUpdateSlot((s) => ({
+                        ...s,
+                        character: {
+                          ...s.character,
+                          gender: nextGender,
+                          genderAdjusted: true,
+                        },
+                        chronicles: [
+                          {
+                            id: `chronicle-${s.slotId}-gender-${Date.now()}`,
+                            day: s.worldState.day,
+                            hour: s.worldState.hour,
+                            locationId: s.worldState.currentLocationId,
+                            category: 'milestone',
+                            text: `Reshaped mortal vessel identity at the Altar to ${nextGender === 'male' ? 'Male' : 'Female'}.`,
+                          },
+                          ...s.chronicles,
+                        ],
+                      }));
+                    }}
+                    className="border border-[#7A5C29] bg-[#1E1B18] px-2.5 py-1 font-display text-[10px] font-bold uppercase text-[#F4EFE6] hover:bg-[#A67C37] hover:text-[#1E1B18]"
+                  >
+                    Shift to {(character.gender ?? 'male') === 'male' ? '♀ Female' : '♂ Male'}
+                  </button>
+                </div>
+              )}
               <div className="max-h-[340px] space-y-2 overflow-y-auto pr-1">
                 {RACE_EVOLUTIONS.map((rule) => {
                   const check = checkEvolutionRequirements(slot, rule);
@@ -3305,7 +3347,10 @@ export function InteractionModal({
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between">
                       <span className="font-display text-sm font-bold text-[#1E1B18]">
-                        {comp.name}
+                        {comp.name}{' '}
+                        <span className="font-mono text-[10px] font-normal text-[#5C5346]">
+                          ({COMPANION_GENDER_MAP[comp.role] === 'male' ? '♂ Male' : '♀ Female'})
+                        </span>
                       </span>
                       <span className="font-mono text-xs font-bold text-[#8B2635]">
                         Bond {bond}/100
@@ -3326,6 +3371,44 @@ export function InteractionModal({
                 <div className="border-l-2 border-[#A67C37] bg-[#EAE2D3]/70 px-3 py-2 text-xs italic text-[#1E1B18]">
                   {dialogueLine}
                 </div>
+
+                {character.spouseCompanionId === comp.id ? (
+                  <div className="border border-[#8B2635] bg-[#8B2635]/10 px-3 py-2 text-xs font-semibold text-[#8B2635]">
+                    ♥ Soulbound Spouse — Soulbound Aura active (2× Party Aura &amp; +15% Combat Power).
+                  </div>
+                ) : !character.spouseCompanionId ? (
+                  (() => {
+                    const vowCheck = canMarryCompanion(slot, comp);
+                    return (
+                      <div className="flex flex-wrap items-center justify-between gap-2 border border-[#B8AC92] bg-[#EAE2D3]/70 px-3 py-2 text-xs">
+                        <div>
+                          <div className="font-display text-[11px] font-bold uppercase text-[#1E1B18]">
+                            Soulmate Vow
+                          </div>
+                          <div className="text-[10px] text-[#5C5346]">
+                            {vowCheck.ok
+                              ? 'Ready to seal eternal Soulbound Vow (consumes 1 Vow Ring).'
+                              : vowCheck.reason}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={!vowCheck.ok}
+                          onClick={() => {
+                            sfxEngine.playLevelUp();
+                            void onUpdateSlot((s) => marryCompanion(s, comp.id));
+                            setCompanionFeedback(
+                              `♥ You and ${comp.name} exchanged Soulmate Vows! Soulbound Aura is now active.`
+                            );
+                          }}
+                          className="wax-seal border border-[#470E16] px-3 py-1 font-display text-[10px] font-bold uppercase text-[#F4EFE6] disabled:opacity-40"
+                        >
+                          Propose Vow
+                        </button>
+                      </div>
+                    );
+                  })()
+                ) : null}
 
                 {companionFeedback && (
                   <div className="border border-[#3A5A40] bg-[#3A5A40]/10 px-3 py-1.5 text-xs font-semibold text-[#3A5A40]">
@@ -3378,6 +3461,64 @@ export function InteractionModal({
                     </div>
                   )}
                 </div>
+              </div>
+            );
+          })()}
+
+          {entity.kind === 'estate_spouse' && (() => {
+            const spRole = character.spouseRole ?? 'shieldbearer';
+            const spProfileId =
+              spRole === 'shieldbearer'
+                ? 'hire_bram'
+                : spRole === 'archer'
+                  ? 'hire_lyra'
+                  : spRole === 'mage'
+                    ? 'hire_sera'
+                    : 'hire_thrain';
+            const spProfile = resolveNpcProfile(spProfileId);
+            return (
+              <div className="space-y-3">
+                <div className="flex items-center gap-3 border border-[#C8BFA8] bg-[#EAE2D3] p-3">
+                  {spProfile && <NpcPortraitCanvas profile={spProfile} size={56} />}
+                  <div className="min-w-0 flex-1">
+                    <div className="font-display text-sm font-bold text-[#1E1B18]">
+                      {character.spouseName ?? entity.name}
+                    </div>
+                    <div className="text-[11px] font-semibold text-[#8B2635]">
+                      ♥ Soulbound Spouse · Sanctuary Hearth
+                    </div>
+                  </div>
+                </div>
+                <div className="border-l-2 border-[#8B2635] bg-[#EAE2D3]/70 px-3 py-2 text-xs italic text-[#1E1B18]">
+                  &ldquo;Welcome home, {character.name}. Set down your pack and catch your breath—I&rsquo;ve kept the hearth warm.&rdquo;
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    sfxEngine.playLevelUp();
+                    void onUpdateSlot((s) => ({
+                      ...s,
+                      character: {
+                        ...s.character,
+                        vitals: {
+                          ...s.character.vitals,
+                          hp: Math.min(
+                            s.character.vitals.maxHp,
+                            s.character.vitals.hp + Math.round(s.character.vitals.maxHp * 0.25)
+                          ),
+                          mp: Math.min(
+                            s.character.vitals.maxMp,
+                            s.character.vitals.mp + Math.round(s.character.vitals.maxMp * 0.25)
+                          ),
+                        },
+                      },
+                    }));
+                    onClose();
+                  }}
+                  className="wax-seal w-full border border-[#470E16] px-3 py-2 font-display text-xs font-bold uppercase text-[#F4EFE6]"
+                >
+                  Rest Together (+25% HP &amp; MP)
+                </button>
               </div>
             );
           })()}

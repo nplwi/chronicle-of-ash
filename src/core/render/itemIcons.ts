@@ -299,6 +299,48 @@ export function drawItemPixelIcon(
     }
 
     // ==========================================
+    // 0D. BATTLE PET EGGS & VOW RING
+    // ==========================================
+    if (
+      tpl === 'egg_emerald_slime' ||
+      tpl === 'egg_baby_drake' ||
+      tpl === 'egg_moon_owl'
+    ) {
+      const shell =
+        tpl === 'egg_emerald_slime'
+          ? '#3A8E4C'
+          : tpl === 'egg_baby_drake'
+            ? '#9E2B3B'
+            : '#CBD8E6';
+      const spot =
+        tpl === 'egg_emerald_slime'
+          ? '#96D463'
+          : tpl === 'egg_baby_drake'
+            ? '#F7BA4F'
+            : '#6EB5E5';
+      px(7, 5, 10, 14, shell);
+      px(6, 8, 12, 9, shell);
+      px(9, 7, 3, 3, spot);
+      px(12, 12, 3, 3, spot);
+      px(9, 6, 2, 2, '#FFFDF5');
+      return;
+    }
+    if (tpl === 'bait_shadow_cat') {
+      px(5, 10, 14, 7, '#2B2436');
+      px(7, 8, 10, 5, '#4A3B61');
+      px(14, 11, 2, 2, '#F7D046');
+      px(4, 11, 3, 4, '#6EB5E5');
+      return;
+    }
+    if (tpl === 'vow_ring') {
+      px(6, 7, 12, 12, '#F7D046');
+      px(9, 10, 6, 6, '#211812');
+      px(9, 4, 6, 5, '#F49AC1');
+      px(11, 5, 2, 2, '#FFFDF5');
+      return;
+    }
+
+    // ==========================================
     // 1. MAIN HAND (45-deg Diagonal Orientation)
     // ==========================================
     if (tpl === 'rusty_shortsword') {

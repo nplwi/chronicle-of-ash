@@ -20,6 +20,7 @@ import {
 } from '../core/engine/worldActions';
 import { createInitialSaveSlot } from '../core/factories/createSaveSlot';
 import type {
+  CharacterGender,
   CompendiumData,
   EquipmentSlot,
   HallOfFameEntry,
@@ -59,7 +60,8 @@ export interface SlotManagerState {
   createSlot: (
     slotId: SlotId,
     characterName: string,
-    ironman?: boolean
+    ironman?: boolean,
+    gender?: CharacterGender
   ) => Promise<void>;
   loadSlot: (slotId: SlotId) => Promise<void>;
   saveActiveSlot: () => Promise<void>;
@@ -171,10 +173,10 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => (
     }
   },
 
-  createSlot: async (slotId, characterName, ironman = false) => {
+  createSlot: async (slotId, characterName, ironman = false, gender = 'male') => {
     setState({ isLoading: true, error: null });
     try {
-      const newSlot = createInitialSaveSlot(slotId, characterName, ironman);
+      const newSlot = createInitialSaveSlot(slotId, characterName, ironman, gender);
       await set(slotStorageKey(slotId), newSlot);
 
       const currentCompendium = getState().compendium;

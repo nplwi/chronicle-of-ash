@@ -1,6 +1,7 @@
 import { sfxEngine } from '../audio/sfxEngine';
 import type { ItemTemplate } from '../data/items';
 import type { LocationAction } from '../data/locations';
+import { PET_CATALOG } from '../data/pets';
 import { hasHomelandBlessing } from '../data/races';
 import { SKILL_BY_ID } from '../data/skills';
 import { MEAL_BUFF_MAP } from './cookingEngine';
@@ -700,6 +701,45 @@ export function useInventoryItem(
           locationId: slot.worldState.currentLocationId,
           category: 'milestone' as const,
           text: 'Unsealed a Royal Pardon Scroll — all Wanted Heat, Infamy, and Outlaw bounties across every kingdom were expunged!',
+        },
+        ...slot.chronicles,
+      ].slice(0, 100),
+    };
+  }
+
+  // Pet Egg / Bait Hatching
+  const petDef = PET_CATALOG.find((p) => p.eggItemId === item.templateId);
+  if (petDef) {
+    const nextItems = slot.inventory.items
+      .map((i) => (i.id === itemId ? { ...i, quantity: i.quantity - 1 } : i))
+      .filter((i) => i.quantity > 0);
+    const remainingIds = new Set(nextItems.map((i) => i.id));
+    const hotbar = (slot.character.hotbar ?? [null, null, null, null]).map((id) =>
+      id && !remainingIds.has(id) ? null : id
+    );
+    const prevUnlocked = slot.character.unlockedPets ?? [];
+    const unlockedPets = prevUnlocked.includes(petDef.id)
+      ? prevUnlocked
+      : [...prevUnlocked, petDef.id];
+    sfxEngine.playLevelUp();
+    return {
+      ...slot,
+      updatedAt: new Date().toISOString(),
+      character: {
+        ...slot.character,
+        hotbar,
+        unlockedPets,
+        activePetId: petDef.id,
+      },
+      inventory: { ...slot.inventory, items: nextItems },
+      chronicles: [
+        {
+          id: `chronicle-${slot.slotId}-pet-${petDef.id}-${Date.now()}`,
+          day: slot.worldState.day,
+          hour: slot.worldState.hour,
+          locationId: slot.worldState.currentLocationId,
+          category: 'milestone' as const,
+          text: `Bonded with familiar [${petDef.name}]! (${petDef.bonusSummary})`,
         },
         ...slot.chronicles,
       ].slice(0, 100),

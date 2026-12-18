@@ -464,6 +464,16 @@ export function GameHud({ slot }: GameHudProps) {
         hotbar={hotbar}
         skillHotbar={skillHotbar}
         companions={slot.companions ?? []}
+        activePetId={character.activePetId ?? null}
+        spouseCompanionId={character.spouseCompanionId ?? null}
+        spouseName={character.spouseName ?? null}
+        spouseRole={character.spouseRole ?? null}
+        onGroundGoldPickup={(gold) => {
+          void updateSlot((s) => ({
+            ...s,
+            inventory: { ...s.inventory, gold: s.inventory.gold + gold },
+          }));
+        }}
         bounties={slot.bounties ?? []}
         isBloodMoonNight={
           worldState.activeEvent?.kind === 'blood_moon' && !daytime

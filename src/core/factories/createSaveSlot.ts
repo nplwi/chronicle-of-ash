@@ -1,5 +1,6 @@
 import { DEFAULT_LOCATION_ID } from '../data/locations';
 import type {
+  CharacterGender,
   InventoryItem,
   SaveSlotData,
   SlotId,
@@ -8,7 +9,8 @@ import type {
 export function createInitialSaveSlot(
   slotId: SlotId,
   rawName: string,
-  ironman = false
+  ironman = false,
+  gender: CharacterGender = 'male'
 ): SaveSlotData {
   const name = rawName.trim() || 'Wanderer';
   const now = new Date().toISOString();
@@ -60,6 +62,7 @@ export function createInitialSaveSlot(
     },
     character: {
       name,
+      gender,
       race: 'human',
       level: 1,
       xp: 0,

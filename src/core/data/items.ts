@@ -1412,4 +1412,46 @@ export const ITEM_TEMPLATES: Record<string, ItemTemplate> = {
     sellPrice: 250,
     description: 'Mythic gold-trimmed mantle bestowed only upon Rank S Guild Legends.',
   },
+
+  // --- BATCH 3: BATTLE PET EGGS/BAITS & MARRIAGE VOW RING ---
+  egg_emerald_slime: {
+    templateId: 'egg_emerald_slime',
+    name: 'Emerald Slime Egg',
+    category: 'consumable',
+    weight: 0.4,
+    sellPrice: 65,
+    description: 'Hatch to summon an Emerald Slime familiar (Auto-Loot + HP Regen).',
+  },
+  egg_baby_drake: {
+    templateId: 'egg_baby_drake',
+    name: 'Baby Drake Egg',
+    category: 'consumable',
+    weight: 0.6,
+    sellPrice: 90,
+    description: 'Hatch to summon a Baby Drake familiar (Fire Sparks + +5% All DMG).',
+  },
+  bait_shadow_cat: {
+    templateId: 'bait_shadow_cat',
+    name: 'Shadow-Cat Charm Bait',
+    category: 'consumable',
+    weight: 0.2,
+    sellPrice: 75,
+    description: 'Use to tame a Shadow Cat familiar (+8% Move Speed & +5% Crit).',
+  },
+  egg_moon_owl: {
+    templateId: 'egg_moon_owl',
+    name: 'Moon Owl Egg',
+    category: 'consumable',
+    weight: 0.4,
+    sellPrice: 80,
+    description: 'Hatch to summon a Moon Owl familiar (Wider Light Aura + +8% MP Regen).',
+  },
+  vow_ring: {
+    templateId: 'vow_ring',
+    name: 'Ring of Eternal Vows',
+    category: 'misc',
+    weight: 0.1,
+    sellPrice: 45,
+    description: 'Gold-and-silver wedding band required to propose a Soulmate Vow at Bond 100.',
+  },
 };

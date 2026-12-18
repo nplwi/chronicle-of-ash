@@ -243,6 +243,9 @@ export function createDefaultCityMarket(
       traveler_boots: makeListing('traveler_boots', 24, 2),
       copper_luck_ring: makeListing('copper_luck_ring', 22, 2),
       merchant_signet: makeListing('merchant_signet', 45, 2),
+      vow_ring: makeListing('vow_ring', 85, 2),
+      egg_emerald_slime: makeListing('egg_emerald_slime', 110, 1),
+      bait_shadow_cat: makeListing('bait_shadow_cat', 125, 1),
     },
   };
 }
@@ -804,6 +807,10 @@ export const NIGHT_BROKER_POOL: { itemId: string; price: number }[] = [
   { itemId: 'monster_core', price: 65 },
   { itemId: 'book_necromancy', price: 70 },
   { itemId: 'book_whirlwind', price: 60 },
+  { itemId: 'egg_emerald_slime', price: 110 },
+  { itemId: 'egg_baby_drake', price: 150 },
+  { itemId: 'bait_shadow_cat', price: 125 },
+  { itemId: 'egg_moon_owl', price: 135 },
 ];
 
 export function getNightBrokerStock(

@@ -18,11 +18,12 @@ import {
 import { sfxEngine } from '../../core/audio/sfxEngine';
 import { ITEM_TEMPLATES } from '../../core/data/items';
 import { ANCIENT_OBELISKS } from '../../core/data/obelisks';
+import { PET_CATALOG } from '../../core/data/pets';
 import { RACIAL_QUEST_BY_ID } from '../../core/data/quests';
 import { RACE_BY_ID } from '../../core/data/races';
 import { SKILL_BY_ID } from '../../core/data/skills';
 import { computeDerivedStats } from '../../core/engine/derivedStats';
-import { getGuildRankInfo } from '../../core/engine/sandboxEngine';
+import { getGuildRankInfo, setActivePet } from '../../core/engine/sandboxEngine';
 import {
   formatGold,
   getInventoryWeight,
@@ -726,6 +727,79 @@ export function LedgerDrawers({ activeTab, slot, onClose }: LedgerDrawersProps) 
                       {character.reputation.infamy}
                     </strong>
                   </div>
+                </div>
+
+                {/* Lineage & Soulmate Status */}
+                <div className="flex flex-wrap gap-2 font-mono text-[11px]">
+                  <div className="border border-[#B8AC92] bg-[#EAE2D3]/70 px-2.5 py-1">
+                    Gender:{' '}
+                    <strong className="text-[#1E1B18]">
+                      {(character.gender ?? 'male') === 'male' ? '♂ Male' : '♀ Female'}
+                    </strong>
+                  </div>
+                  <div className="flex-1 border border-[#B8AC92] bg-[#EAE2D3]/70 px-2.5 py-1">
+                    Spouse:{' '}
+                    <strong className="text-[#8B2635]">
+                      {character.spouseName ? `♥ ${character.spouseName}` : 'Unwed'}
+                    </strong>
+                  </div>
+                </div>
+
+                {/* Battle Pets / Familiars */}
+                <div>
+                  <h4 className="mb-2 flex items-center gap-1.5 font-display text-xs font-bold uppercase tracking-widest text-[#5C5346]">
+                    <Sparkles className="h-3.5 w-3.5 text-[#3A5A40]" />
+                    <span>
+                      Familiars ({(character.unlockedPets ?? []).length}/{PET_CATALOG.length})
+                    </span>
+                  </h4>
+                  {(character.unlockedPets ?? []).length === 0 ? (
+                    <p className="text-xs italic text-[#5C5346]">
+                      No familiars bonded yet. Hatch Pet Eggs or use Taming Baits from merchants.
+                    </p>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {PET_CATALOG.filter((p) =>
+                        (character.unlockedPets ?? []).includes(p.id)
+                      ).map((pet) => {
+                        const isActive = character.activePetId === pet.id;
+                        return (
+                          <div
+                            key={pet.id}
+                            className={`flex items-center justify-between gap-2 border px-2.5 py-1.5 text-xs ${
+                              isActive
+                                ? 'border-[#3A5A40] bg-[#3A5A40]/10'
+                                : 'border-[#B8AC92] bg-[#EAE2D3]/70'
+                            }`}
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="font-display font-bold text-[#1E1B18]">
+                                {pet.name}
+                              </div>
+                              <div className="text-[10px] text-[#5C5346]">
+                                {pet.bonusSummary}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void updateSlot((s) =>
+                                  setActivePet(s, isActive ? null : pet.id)
+                                )
+                              }
+                              className={`border px-2.5 py-1 font-display text-[10px] font-bold uppercase ${
+                                isActive
+                                  ? 'border-[#8B2635] bg-[#8B2635] text-[#F4EFE6]'
+                                  : 'border-[#7A5C29] bg-[#1E1B18] text-[#F4EFE6] hover:bg-[#A67C37] hover:text-[#1E1B18]'
+                              }`}
+                            >
+                              {isActive ? 'Dismiss' : 'Summon'}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               </div>
 

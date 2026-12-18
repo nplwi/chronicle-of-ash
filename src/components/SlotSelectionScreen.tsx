@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { RACE_BY_ID } from '../core/data/races';
 import { formatGold } from '../core/engine/worldActions';
-import type { SaveSlotData, SlotId } from '../core/types/saveSlot';
+import type { CharacterGender, SaveSlotData, SlotId } from '../core/types/saveSlot';
 import { SLOT_IDS, useSlotManager } from '../store/useSlotManager';
 import { CompendiumModal } from './CompendiumModal';
 
@@ -26,7 +26,7 @@ interface SlotCardProps {
   slotId: SlotId;
   slot: SaveSlotData | null;
   isBusy: boolean;
-  onCreate: (slotId: SlotId, name: string, ironman: boolean) => void;
+  onCreate: (slotId: SlotId, name: string, ironman: boolean, gender: CharacterGender) => void;
   onLoad: (slotId: SlotId) => void;
   onDelete: (slotId: SlotId) => void;
   onImport: (slotId: SlotId, rawJson: string) => void;
@@ -42,6 +42,7 @@ function SlotLedgerCard({
   onImport,
 }: SlotCardProps) {
   const [nameInput, setNameInput] = useState('');
+  const [genderInput, setGenderInput] = useState<CharacterGender>('male');
   const [ironmanMode, setIronmanMode] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -75,8 +76,9 @@ function SlotLedgerCard({
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (!nameInput.trim() || isBusy) return;
-    onCreate(slotId, nameInput.trim(), ironmanMode);
+    onCreate(slotId, nameInput.trim(), ironmanMode, genderInput);
     setNameInput('');
+    setGenderInput('male');
     setIronmanMode(false);
   };
 
@@ -141,6 +143,27 @@ function SlotLedgerCard({
                   className="w-full border-b-2 border-[#7A5C29] bg-[#EAE2D3]/65 px-3 py-2 font-fell text-lg italic text-[#1E1B18] placeholder:text-[#5C5346]/45 focus:border-[#8B2635] focus:outline-none"
                 />
               </label>
+
+              <div className="flex items-center gap-2">
+                <span className="font-display text-[10px] font-bold tracking-wider text-[#5C5346] uppercase">
+                  Gender:
+                </span>
+                {(['male', 'female'] as const).map((g) => (
+                  <button
+                    key={g}
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => setGenderInput(g)}
+                    className={`flex-1 border px-2 py-1 font-display text-[10px] font-bold tracking-wider uppercase transition-colors ${
+                      genderInput === g
+                        ? 'border-[#7A5C29] bg-[#2D231A] text-[#F4EFE6]'
+                        : 'border-[#B8AC92] bg-[#EAE2D3]/70 text-[#4A4136] hover:bg-[#DFD4BE]'
+                    }`}
+                  >
+                    {g === 'male' ? '♂ Male' : '♀ Female'}
+                  </button>
+                ))}
+              </div>
 
               <label className="flex cursor-pointer items-center gap-2 border border-[#B8AC92] bg-[#EAE2D3]/60 px-2.5 py-1.5 text-xs text-[#1E1B18]">
                 <input

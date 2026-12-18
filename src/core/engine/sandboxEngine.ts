@@ -1,6 +1,7 @@
 import type {
   ArenaTier,
   BountyContract,
+  CharacterGender,
   ChronicleEntry,
   CompanionRole,
   CompanionStance,
@@ -9,6 +10,7 @@ import type {
   EstateUpgradeId,
   GuildRank,
   InventoryItem,
+  PetId,
   PropertyState,
   SaveSlotData,
   WorldEventKind,
@@ -1122,4 +1124,116 @@ export function completeArenaTournament(
   });
 
   return awardGuildMerit(updated, def.rewardMerit, `${def.name} Victory`);
+}
+
+// ==========================================
+// PETS & OPPOSITE-GENDER SOULMATE MARRIAGE
+// ==========================================
+export const COMPANION_GENDER_MAP: Record<CompanionRole, CharacterGender> = {
+  shieldbearer: 'male',
+  berserker: 'male',
+  archer: 'female',
+  mage: 'female',
+};
+
+export function setActivePet(
+  slot: SaveSlotData,
+  petId: PetId | null
+): SaveSlotData {
+  if (petId && !(slot.character.unlockedPets ?? []).includes(petId)) {
+    return slot;
+  }
+  return {
+    ...slot,
+    updatedAt: new Date().toISOString(),
+    character: {
+      ...slot.character,
+      activePetId: petId,
+    },
+  };
+}
+
+export function canMarryCompanion(
+  slot: SaveSlotData,
+  comp: CompanionState
+): { ok: boolean; reason?: string } {
+  if (slot.character.spouseCompanionId) {
+    return {
+      ok: false,
+      reason: `Already married to ${slot.character.spouseName ?? 'your spouse'}.`,
+    };
+  }
+  const playerGender: CharacterGender = slot.character.gender ?? 'male';
+  const compGender = COMPANION_GENDER_MAP[comp.role];
+  if (playerGender === compGender) {
+    return {
+      ok: false,
+      reason: `Soulmate Vows require an opposite-gender partner (${comp.name} is ${compGender}).`,
+    };
+  }
+  if ((comp.bond ?? 10) < 100) {
+    return {
+      ok: false,
+      reason: `Requires Bond 100/100 (Currently ${comp.bond ?? 10}/100).`,
+    };
+  }
+  const hasRing = slot.inventory.items.some(
+    (i) => i.templateId === 'vow_ring' && i.quantity > 0
+  );
+  if (!hasRing) {
+    return {
+      ok: false,
+      reason: 'Requires a Ring of Eternal Vows (sold at Town Markets).',
+    };
+  }
+  return { ok: true };
+}
+
+export function marryCompanion(
+  slot: SaveSlotData,
+  compId: string
+): SaveSlotData {
+  const comp = (slot.companions ?? []).find((c) => c.id === compId);
+  if (!comp) return slot;
+  const check = canMarryCompanion(slot, comp);
+  if (!check.ok) return slot;
+
+  let consumed = false;
+  const nextItems = slot.inventory.items
+    .map((i) => {
+      if (!consumed && i.templateId === 'vow_ring') {
+        consumed = true;
+        return { ...i, quantity: i.quantity - 1 };
+      }
+      return i;
+    })
+    .filter((i) => i.quantity > 0);
+
+  const nextTitles = slot.character.titles.includes('Soulbound Spouse')
+    ? slot.character.titles
+    : [...slot.character.titles, 'Soulbound Spouse'];
+
+  return {
+    ...slot,
+    updatedAt: new Date().toISOString(),
+    inventory: { ...slot.inventory, items: nextItems },
+    character: {
+      ...slot.character,
+      spouseCompanionId: comp.id,
+      spouseName: comp.name,
+      spouseRole: comp.role,
+      titles: nextTitles,
+    },
+    chronicles: [
+      {
+        id: `chronicle-${slot.slotId}-marry-${Date.now()}`,
+        day: slot.worldState.day,
+        hour: slot.worldState.hour,
+        locationId: slot.worldState.currentLocationId,
+        category: 'milestone' as const,
+        text: `Exchanged the Soulmate Vow with ${comp.name}! Soulbound Aura & Estate Presence unlocked.`,
+      },
+      ...slot.chronicles,
+    ].slice(0, 100),
+  };
 }

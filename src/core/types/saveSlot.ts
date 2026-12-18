@@ -2,6 +2,8 @@ export type SlotId = 1 | 2 | 3;
 
 export type GuildRank = 'F' | 'E' | 'D' | 'C' | 'B' | 'A' | 'S';
 export type ArenaTier = 'bronze' | 'iron' | 'champion';
+export type PetId = 'emerald_slime' | 'baby_drake' | 'shadow_cat' | 'moon_owl';
+export type CharacterGender = 'male' | 'female';
 
 export interface NightAuctionState {
   day: number;
@@ -82,6 +84,13 @@ export interface CharacterState {
   awakenedObelisks?: string[];
   guildMerit?: number;
   guildRank?: GuildRank;
+  unlockedPets?: PetId[];
+  activePetId?: PetId | null;
+  gender?: CharacterGender;
+  genderAdjusted?: boolean;
+  spouseCompanionId?: string | null;
+  spouseName?: string | null;
+  spouseRole?: CompanionRole | null;
   monsterKills?: number;
   hotbar?: (string | null)[];
   skillHotbar?: (string | null)[];

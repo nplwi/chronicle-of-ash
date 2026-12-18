@@ -11,13 +11,16 @@ import type {
   ArenaTier,
   BountyContract,
   CharacterSkill,
+  CompanionRole,
   CompanionState,
   DungeonState,
   EstateUpgradeId,
+  PetId,
   RaceId,
   RacialQuestProgress,
   ToolKind,
 } from '../../core/types/saveSlot';
+import { drawPetSprite } from '../../core/render/petSprites';
 import { TILE_COLLISION, TILE_SIZE, type TileType, type WorldEntity } from '../../core/world/ashfordMap';
 import {
   MONSTER_ARCHETYPES,
@@ -128,6 +131,14 @@ interface ActiveProjectile {
   life: number;
 }
 
+interface GroundLoot {
+  id: string;
+  x: number;
+  y: number;
+  gold: number;
+  life: number;
+}
+
 interface GameWorldCanvasProps {
   zoneId: string;
   race: RaceId;
@@ -145,6 +156,11 @@ interface GameWorldCanvasProps {
   hotbar: (string | null)[];
   skillHotbar: (string | null)[];
   companions: CompanionState[];
+  activePetId?: PetId | null;
+  spouseCompanionId?: string | null;
+  spouseName?: string | null;
+  spouseRole?: CompanionRole | null;
+  onGroundGoldPickup?: (gold: number) => void;
   bounties: BountyContract[];
   isBloodMoonNight: boolean;
   worldHour: number;
@@ -483,6 +499,11 @@ export function GameWorldCanvas({
   hotbar,
   skillHotbar,
   companions,
+  activePetId,
+  spouseCompanionId,
+  spouseName,
+  spouseRole,
+  onGroundGoldPickup,
   bounties,
   isBloodMoonNight,
   worldHour,
@@ -571,6 +592,9 @@ export function GameWorldCanvas({
     guards: createZoneGuards(initialZone),
     citizenActors: createZoneCitizens(initialZone.id),
     companionActors: [] as CompanionActor[],
+    petPos: { x: initialZone.defaultSpawn.x - 16, y: initialZone.defaultSpawn.y - 10 },
+    petCooldown: 0,
+    groundLoots: [] as GroundLoot[],
     projectiles: [] as ActiveProjectile[],
     biomeParticles: [] as BiomeParticle[],
     slashWaveTimer: 0,
@@ -601,6 +625,11 @@ export function GameWorldCanvas({
     hotbar,
     skillHotbar,
     companions,
+    activePetId,
+    spouseCompanionId,
+    spouseName,
+    spouseRole,
+    onGroundGoldPickup,
     bounties,
     isBloodMoonNight,
     worldHour,
@@ -649,6 +678,11 @@ export function GameWorldCanvas({
     hotbar,
     skillHotbar,
     companions,
+    activePetId,
+    spouseCompanionId,
+    spouseName,
+    spouseRole,
+    onGroundGoldPickup,
     bounties,
     isBloodMoonNight,
     worldHour,
@@ -741,6 +775,8 @@ export function GameWorldCanvas({
         cooldown: 0,
       }));
       st.projectiles = [];
+      st.groundLoots = [];
+      st.petPos = { x: st.x - 16, y: st.y - 10 };
       st.biomeParticles = [];
       st.lastNearbyId = null;
       propsRef.current.onNearbyEntityChange(null);
@@ -879,6 +915,14 @@ export function GameWorldCanvas({
         life: 1.1,
       });
       propsRef.current.onMonsterDefeated(m.archetype, m.bountyId);
+      const bonusGold = Math.max(2, Math.round(m.archetype.level * 1.5));
+      st.groundLoots.push({
+        id: `loot-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        x: m.x + (Math.random() - 0.5) * 14,
+        y: m.y + (Math.random() - 0.5) * 10,
+        gold: bonusGold,
+        life: 30,
+      });
     }
   };
 
@@ -1221,6 +1265,24 @@ export function GameWorldCanvas({
         if (dist < bestDist) {
           bestDist = dist;
           best = entity;
+        }
+      }
+      if (st.zoneId === 'player_estate' && propsRef.current.spouseName && propsRef.current.spouseRole) {
+        const spX = 11 * TILE_SIZE;
+        const spY = 6.5 * TILE_SIZE;
+        const spDist = Math.hypot(st.x - spX, st.y - spY);
+        if (spDist < bestDist) {
+          bestDist = spDist;
+          best = {
+            id: propsRef.current.spouseCompanionId ?? 'spouse',
+            kind: 'estate_spouse',
+            name: propsRef.current.spouseName,
+            subtitle: 'Soulbound Spouse · Comfort & Rest',
+            tx: 11,
+            ty: 6.5,
+            solidRadius: 0,
+            strikeable: false,
+          };
         }
       }
       if (st.zoneId !== 'town_jail') {
@@ -1750,7 +1812,10 @@ export function GameWorldCanvas({
 
           const stance = comp.stance ?? 'follow';
           const bond = comp.bond ?? 10;
-          const effDamage = Math.round(comp.damage * (bond >= 25 ? 1.1 : 1));
+          const isSpouse = p.spouseCompanionId === comp.id;
+          const effDamage = Math.round(
+            comp.damage * (bond >= 25 ? 1.1 : 1) * (isSpouse ? 1.15 : 1)
+          );
           const lowHpRetreat = comp.hp < comp.maxHp * 0.35;
 
           // Find nearest living monster within 140px
@@ -1855,6 +1920,84 @@ export function GameWorldCanvas({
             }
           }
         }
+      }
+
+      // Battle Pet / Familiar AI & Ground Loot Magnet
+      if (!p.isModalOpen && p.activePetId) {
+        const targetPetX = st.x - 18;
+        const targetPetY = st.y - 10;
+        const pdx = targetPetX - st.petPos.x;
+        const pdy = targetPetY - st.petPos.y;
+        const pdist = Math.hypot(pdx, pdy);
+        if (pdist > 4) {
+          st.petPos.x += (pdx / Math.max(pdist, 1)) * Math.min(pdist, 145 * dt);
+          st.petPos.y += (pdy / Math.max(pdist, 1)) * Math.min(pdist, 145 * dt);
+        }
+        if (st.petCooldown > 0) st.petCooldown = Math.max(0, st.petCooldown - dt);
+        if (p.activePetId === 'baby_drake' && st.petCooldown <= 0) {
+          let nearM: ActiveMonster | null = null;
+          let nearD = 135;
+          for (const m of st.monsters) {
+            if (m.hp <= 0) continue;
+            const md = Math.hypot(m.x - st.petPos.x, m.y - st.petPos.y);
+            if (md < nearD) {
+              nearD = md;
+              nearM = m;
+            }
+          }
+          if (nearM) {
+            st.petCooldown = 1.8;
+            const dx = nearM.x - st.petPos.x;
+            const dy = nearM.y - st.petPos.y;
+            const len = Math.hypot(dx, dy) || 1;
+            st.projectiles.push({
+              x: st.petPos.x,
+              y: st.petPos.y,
+              vx: (dx / len) * 200,
+              vy: (dy / len) * 200,
+              damage: 6 + Math.floor((p.intStat ?? 5) * 0.5),
+              fromPlayer: true,
+              color: '#FF7A2F',
+              radius: 3,
+              life: 0.9,
+            });
+          }
+        }
+      }
+
+      if (!p.isModalOpen && st.groundLoots.length > 0) {
+        const autoMagnet = Boolean(p.derivedStats.petAutoLoot);
+        const keptLoots: GroundLoot[] = [];
+        for (const loot of st.groundLoots) {
+          loot.life -= dt;
+          if (loot.life <= 0) continue;
+          const targetX = autoMagnet ? st.petPos.x : st.x;
+          const targetY = autoMagnet ? st.petPos.y : st.y;
+          const d = Math.hypot(targetX - loot.x, targetY - loot.y);
+          const pullRadius = autoMagnet ? 140 : 28;
+          if (d < pullRadius && d > 1) {
+            const speed = autoMagnet ? 210 : 120;
+            loot.x += ((targetX - loot.x) / d) * speed * dt;
+            loot.y += ((targetY - loot.y) / d) * speed * dt;
+          }
+          if (
+            Math.hypot(st.x - loot.x, st.y - loot.y) < 16 ||
+            (autoMagnet && Math.hypot(st.petPos.x - loot.x, st.petPos.y - loot.y) < 16)
+          ) {
+            sfxEngine.playCoin();
+            p.onGroundGoldPickup?.(loot.gold);
+            st.feedbacks.push({
+              x: loot.x,
+              y: loot.y - 10,
+              text: `+${loot.gold}g`,
+              color: '#F7D046',
+              life: 0.9,
+            });
+          } else {
+            keptLoots.push(loot);
+          }
+        }
+        st.groundLoots = keptLoots;
       }
 
       // Ambient Racial Citizens Gentle Wandering AI
@@ -2171,6 +2314,8 @@ export function GameWorldCanvas({
           | { kind: 'guard'; y: number; guard: GuardActor }
           | { kind: 'citizen'; y: number; cit: CitizenActor }
           | { kind: 'companion'; y: number; actor: CompanionActor; comp: CompanionState }
+          | { kind: 'estate_spouse'; y: number; x: number; name: string; role: CompanionRole }
+          | { kind: 'pet'; y: number; petId: PetId; x: number }
           | { kind: 'player'; y: number };
 
         const ySortedTiles: Renderable[] = [];
@@ -2270,6 +2415,27 @@ export function GameWorldCanvas({
             cit,
           })),
           ...companionRenderables,
+          ...(st.zoneId === 'player_estate' && p.spouseName && p.spouseRole
+            ? [
+                {
+                  kind: 'estate_spouse' as const,
+                  y: 6.5 * TILE_SIZE,
+                  x: 11 * TILE_SIZE,
+                  name: p.spouseName,
+                  role: p.spouseRole,
+                },
+              ]
+            : []),
+          ...(p.activePetId
+            ? [
+                {
+                  kind: 'pet' as const,
+                  y: st.petPos.y,
+                  petId: p.activePetId,
+                  x: st.petPos.x,
+                },
+              ]
+            : []),
           { kind: 'player' as const, y: st.y },
         ];
         renderables.sort((a, b) => a.y - b.y);
@@ -2426,6 +2592,10 @@ export function GameWorldCanvas({
               item.comp.name,
               now
             );
+          } else if (item.kind === 'estate_spouse') {
+            drawCompanion(ctx, item.x, item.y, item.role, item.name, now);
+          } else if (item.kind === 'pet') {
+            drawPetSprite(ctx, item.petId, item.x, item.y, now);
           } else if (item.kind === 'monster') {
             const m = item.monster;
             drawMonsterSprite(ctx, {
@@ -2492,6 +2662,17 @@ export function GameWorldCanvas({
               now
             );
           }
+        }
+
+        for (const loot of st.groundLoots) {
+          ctx.fillStyle = '#241C18';
+          ctx.beginPath();
+          ctx.arc(loot.x, loot.y, 4.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#F7D046';
+          ctx.beginPath();
+          ctx.arc(loot.x, loot.y, 3.2, 0, Math.PI * 2);
+          ctx.fill();
         }
 
         for (const proj of st.projectiles) {
@@ -2737,7 +2918,9 @@ export function GameWorldCanvas({
 
           // Player Personal Light Aura (~3.5-tile radius, brighter with fire weapon or inside dungeons)
           const hasFireWeapon = p.derivedStats.weaponEnchantment === 'fire';
-          const playerLightRadius = hasFireWeapon || isDungeon ? 124 : 112;
+          const playerLightRadius =
+            (hasFireWeapon || isDungeon ? 124 : 112) +
+            (p.derivedStats.petLightBonus ?? 0);
           const playerInner =
             hasFireWeapon || isDungeon
               ? 'rgba(255, 179, 71, 0.34)'

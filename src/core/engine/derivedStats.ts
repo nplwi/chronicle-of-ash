@@ -35,6 +35,8 @@ export interface DerivedStats {
   homelandDescription: string | null;
   fireLavaImmune: boolean;
   darkPowerMultiplier: number;
+  petLightBonus: number;
+  petAutoLoot: boolean;
 }
 
 export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
@@ -151,18 +153,20 @@ export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
   );
 
   const companions = slot.companions ?? [];
-  const hasBramAura = companions.some(
-    (c) => c.role === 'shieldbearer' && (c.bond ?? 10) >= 50
-  );
-  const hasLyraAura = companions.some(
-    (c) => c.role === 'archer' && (c.bond ?? 10) >= 50
-  );
-  const hasSeraAura = companions.some(
-    (c) => c.role === 'mage' && (c.bond ?? 10) >= 50
-  );
-  const hasThrainAura = companions.some(
-    (c) => c.role === 'berserker' && (c.bond ?? 10) >= 50
-  );
+  const spouseRole = slot.character.spouseRole ?? null;
+  const hasBramAura =
+    spouseRole === 'shieldbearer' ||
+    companions.some((c) => c.role === 'shieldbearer' && (c.bond ?? 10) >= 50);
+  const hasLyraAura =
+    spouseRole === 'archer' ||
+    companions.some((c) => c.role === 'archer' && (c.bond ?? 10) >= 50);
+  const hasSeraAura =
+    spouseRole === 'mage' ||
+    companions.some((c) => c.role === 'mage' && (c.bond ?? 10) >= 50);
+  const hasThrainAura =
+    spouseRole === 'berserker' ||
+    companions.some((c) => c.role === 'berserker' && (c.bond ?? 10) >= 50);
+  const activePetId = slot.character.activePetId ?? null;
 
   const weaponEfficiency = 1 + Math.floor(smithLvl / 10) * 0.1;
   let meleeDamage =
@@ -172,8 +176,12 @@ export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
     swordLvl * 1.5 +
     enchantDmgBonus +
     buffDmg;
-  if (hasThrainAura) meleeDamage *= 1.15;
+  if (hasThrainAura) meleeDamage *= spouseRole === 'berserker' ? 1.3 : 1.15;
   let magicDamage = 6 + effInt * 2.0 + gearMagicDmg;
+  if (activePetId === 'baby_drake') {
+    meleeDamage *= 1.05;
+    magicDamage *= 1.05;
+  }
 
   if (race === 'elf') magicDamage *= 1.15;
   if (race === 'minotaur') meleeDamage *= 1.15;
@@ -216,7 +224,8 @@ export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
         gearCritPct +
         buffCrit +
         obeliskCritBonus +
-        (hasLyraAura ? 10 : 0) +
+        (hasLyraAura ? (spouseRole === 'archer' ? 20 : 10) : 0) +
+        (activePetId === 'shadow_cat' ? 5 : 0) +
         (race === 'goblin' ? 8 : 0)) *
         10
     ) / 10
@@ -233,7 +242,9 @@ export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
   let defense = Math.round(
     effVit * 0.5 + armorDefense + shieldLvl * 0.5 + racialArmor + buffDef
   );
-  if (hasBramAura) defense = Math.round(defense * 1.1);
+  if (hasBramAura) {
+    defense = Math.round(defense * (spouseRole === 'shieldbearer' ? 1.2 : 1.1));
+  }
   if (homelandBlessing && (race === 'dwarf' || race === 'golem')) {
     defense = Math.round(defense * 1.15);
   }
@@ -259,7 +270,8 @@ export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
   let moveSpeedMultiplier =
     (isOverburdened ? 0.62 : 1) *
     (1 + gearSpeedPct / 100) *
-    (hasLyraAura ? 1.1 : 1);
+    (hasLyraAura ? (spouseRole === 'archer' ? 1.2 : 1.1) : 1) *
+    (activePetId === 'shadow_cat' ? 1.08 : 1);
   if (race === 'dwarf') moveSpeedMultiplier *= 0.88;
   if (isVampireNight) moveSpeedMultiplier *= 1.15;
 
@@ -278,7 +290,9 @@ export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
   const darkPowerMultiplier =
     homelandBlessing && (race === 'vampire' || race === 'skeleton') ? 1.2 : 1;
   const companionMpRegenMult =
-    (hasSeraAura ? 1.15 : 1) * (homelandBlessing && race === 'elf' ? 1.25 : 1);
+    (hasSeraAura ? (spouseRole === 'mage' ? 1.3 : 1.15) : 1) *
+    (homelandBlessing && race === 'elf' ? 1.25 : 1) *
+    (activePetId === 'moon_owl' ? 1.08 : 1);
   const hungerDrainMultiplier =
     race === 'ogre'
       ? 2.5
@@ -321,5 +335,7 @@ export function computeDerivedStats(slot: SaveSlotData): DerivedStats {
       : null,
     fireLavaImmune,
     darkPowerMultiplier,
+    petLightBonus: activePetId === 'moon_owl' ? 36 : 0,
+    petAutoLoot: activePetId === 'emerald_slime',
   };
 }

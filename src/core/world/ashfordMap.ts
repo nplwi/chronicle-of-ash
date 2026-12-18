@@ -83,6 +83,7 @@ export type EntityKind =
   | 'estate_exit'
   | 'estate_blueprint'
   | 'estate_bed'
+  | 'estate_spouse'
   | 'estate_mannequin'
   | 'estate_hearth'
   | 'ancient_obelisk'

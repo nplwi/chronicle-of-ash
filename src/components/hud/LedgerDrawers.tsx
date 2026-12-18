@@ -505,7 +505,7 @@ export function LedgerDrawers({ activeTab, slot, onClose }: LedgerDrawersProps) 
       role="dialog"
       aria-modal="true"
     >
-      <div className="parchment-surface brass-bezel ink-fade-in flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden">
+      <div className="parchment-surface brass-bezel ink-fade-in flex max-h-[88dvh] w-full max-w-[95vw] flex-col overflow-hidden sm:max-w-4xl">
         {/* Leather & Brass Header */}
         <div className="leather-binding flex items-center justify-between border-b border-[#7A5C29] px-5 py-3.5 text-[#F4EFE6]">
           <div className="flex items-center gap-2.5">

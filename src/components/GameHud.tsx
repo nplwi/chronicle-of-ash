@@ -12,6 +12,7 @@ import {
   LogOut,
   Map as MapIcon,
   MapPin,
+  Menu,
   Minus,
   Moon,
   Music,
@@ -161,16 +162,50 @@ export function GameHud({ slot }: GameHudProps) {
   const [isSneaking, setIsSneaking] = useState(false);
   const [sfxMuted, setSfxMuted] = useState(() => sfxEngine.isMuted());
   const [bgmMuted, setBgmMuted] = useState(() => bgmEngine.isMuted());
-  const [profileMinimized, setProfileMinimized] = useState(false);
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined'
+      ? window.innerWidth < 768 || window.innerHeight <= 540
+      : false
+  );
+  const [isNarrowPortrait, setIsNarrowPortrait] = useState<boolean>(() =>
+    typeof window !== 'undefined'
+      ? window.innerWidth <= 480 && window.innerHeight > window.innerWidth
+      : false
+  );
+  const [profileMinimized, setProfileMinimized] = useState<boolean>(() =>
+    typeof window !== 'undefined'
+      ? window.innerWidth < 768 || window.innerHeight <= 540
+      : false
+  );
+  const [companionCollapsed, setCompanionCollapsed] = useState<boolean>(() =>
+    typeof window !== 'undefined'
+      ? window.innerWidth < 768 || window.innerHeight <= 540
+      : false
+  );
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [portraitHintDismissed, setPortraitHintDismissed] = useState(false);
   const [showControls, setShowControls] = useState(false);
   const [showTouchPad, setShowTouchPad] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return (
       window.matchMedia?.('(pointer: coarse)')?.matches ||
       navigator.maxTouchPoints > 0 ||
-      window.innerWidth < 768
+      window.innerWidth < 768 ||
+      window.innerHeight <= 540
     );
   });
+
+  useEffect(() => {
+    const onResize = () => {
+      const mobile = window.innerWidth < 768 || window.innerHeight <= 540;
+      setIsMobileViewport(mobile);
+      setIsNarrowPortrait(
+        window.innerWidth <= 480 && window.innerHeight > window.innerWidth
+      );
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
   const virtualMoveRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const [eventDismissedId, setEventDismissedId] = useState<string | null>(null);
   const [eventCollapsed, setEventCollapsed] = useState(false);
@@ -637,8 +672,12 @@ export function GameHud({ slot }: GameHudProps) {
       {/* TOP-LEFT COLLAPSIBLE CHARACTER MEDALLION & VITALS */}
       <aside
         aria-label="Character Vitals"
-        className={`parchment-surface brass-bezel pointer-events-auto fixed top-3 left-3 z-20 transition-all ${
-          profileMinimized ? 'w-44 p-2' : 'w-72 p-3'
+        style={{
+          top: 'max(0.65rem, env(safe-area-inset-top))',
+          left: 'max(0.65rem, env(safe-area-inset-left))',
+        }}
+        className={`parchment-surface brass-bezel pointer-events-auto fixed z-20 transition-all ${
+          profileMinimized ? 'w-36 p-1.5 sm:w-44 sm:p-2' : 'w-64 p-2.5 sm:w-72 sm:p-3'
         }`}
       >
         <button
@@ -869,9 +908,41 @@ export function GameHud({ slot }: GameHudProps) {
       {(slot.companions?.length ?? 0) > 0 && (
         <aside
           aria-label="Hired Companions"
-          className="pointer-events-auto fixed top-1/2 left-3 z-20 w-48 -translate-y-1/2 space-y-2 border border-[#7A5C29]/60 bg-[#1E1915]/70 p-2 backdrop-blur-[1px]"
+          style={{
+            left: 'max(0.65rem, env(safe-area-inset-left))',
+            top: isMobileViewport ? 'max(4.5rem, calc(env(safe-area-inset-top) + 4rem))' : '50%',
+          }}
+          className={`pointer-events-auto fixed z-20 ${
+            isMobileViewport
+              ? ''
+              : '-translate-y-1/2'
+          }`}
         >
-          {(slot.companions ?? []).map((comp) => {
+          {isMobileViewport && companionCollapsed ? (
+            <button
+              type="button"
+              onClick={() => setCompanionCollapsed(false)}
+              className="keycap-iron inline-flex items-center gap-1.5 border border-[#7A5C29] bg-[#1E1915]/85 px-2.5 py-1 font-display text-[10px] font-bold text-[#C99E4C]"
+            >
+              <span>Party ({slot.companions?.length ?? 0})</span>
+            </button>
+          ) : (
+            <div className="w-44 space-y-2 border border-[#7A5C29]/60 bg-[#1E1915]/75 p-2 backdrop-blur-[1px] sm:w-48">
+              {isMobileViewport && (
+                <div className="flex items-center justify-between border-b border-[#7A5C29]/40 pb-1">
+                  <span className="font-display text-[9px] font-bold uppercase text-[#C99E4C]">
+                    Party ({slot.companions?.length ?? 0})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setCompanionCollapsed(true)}
+                    className="font-mono text-[10px] text-[#C8BFA8]"
+                  >
+                    [–]
+                  </button>
+                </div>
+              )}
+              {(slot.companions ?? []).map((comp) => {
             const compProf = resolveNpcProfile(comp.name);
             const hpPct = Math.max(
               0,
@@ -932,12 +1003,20 @@ export function GameHud({ slot }: GameHudProps) {
               </div>
             );
           })}
+            </div>
+          )}
         </aside>
       )}
 
       {/* TOP-RIGHT ASTROLABE SUNDIAL & STITCHED COIN POUCH */}
-      <header className="pointer-events-auto fixed top-3 right-3 z-20 flex flex-col items-end gap-2">
-        <div className="brass-bezel leather-binding flex flex-wrap items-center gap-3 px-3.5 py-2 text-[#F4EFE6]">
+      <header
+        style={{
+          top: 'max(0.65rem, env(safe-area-inset-top))',
+          right: 'max(0.65rem, env(safe-area-inset-right))',
+        }}
+        className="pointer-events-auto fixed z-20 flex flex-col items-end gap-1.5"
+      >
+        <div className="brass-bezel leather-binding flex flex-wrap items-center gap-2 px-2.5 py-1.5 text-[#F4EFE6] sm:gap-3 sm:px-3.5 sm:py-2">
           {/* Rotating Astrolabe Sundial */}
           <div className="flex items-center gap-2">
             <div className="brass-bezel relative flex h-8 w-8 items-center justify-center rounded-full bg-[#1E1915]">
@@ -997,6 +1076,106 @@ export function GameHud({ slot }: GameHudProps) {
         </div>
 
         {/* Relocated Compact Menu, Audio & Save Toolbar */}
+        {isMobileViewport ? (
+          <div className="relative flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => {
+                setDrawerTab(null);
+                setMobileMenuOpen(false);
+                setMapOpen((prev) => !prev);
+              }}
+              className={`keycap-iron inline-flex items-center gap-1 px-2 py-1 font-display text-[10px] font-semibold ${
+                mapOpen ? 'border-[#C99E4C] text-[#C99E4C]' : 'text-[#EAE2D3]'
+              }`}
+            >
+              <MapIcon className="h-3 w-3 text-[#C99E4C]" />
+              <span>Map</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((p) => !p)}
+              className="keycap-iron relative inline-flex items-center gap-1 px-2.5 py-1 font-display text-[10px] font-semibold text-[#F4EFE6]"
+            >
+              <Menu className="h-3.5 w-3.5 text-[#C99E4C]" />
+              <span>Menu</span>
+              {hasUnspentPoints && (
+                <span className="h-1.5 w-1.5 rounded-full bg-[#D96B27]" />
+              )}
+            </button>
+            {mobileMenuOpen && (
+              <div className="parchment-surface brass-bezel absolute top-full right-0 z-40 mt-1.5 flex w-44 flex-col gap-1 p-2 text-xs shadow-2xl">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    setDrawerTab('character');
+                  }}
+                  className="flex items-center justify-between border border-[#B8AC92] bg-[#EAE2D3] px-2.5 py-1.5 font-display text-[11px] font-bold text-[#1E1B18]"
+                >
+                  <span>Folio &amp; Skills</span>
+                  {hasUnspentPoints && (
+                    <span className="h-2 w-2 rounded-full bg-[#D96B27]" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    setDrawerTab('inventory');
+                  }}
+                  className="border border-[#B8AC92] bg-[#EAE2D3] px-2.5 py-1.5 text-left font-display text-[11px] font-bold text-[#1E1B18]"
+                >
+                  Pack &amp; Gear
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    setDrawerTab('chronicle');
+                  }}
+                  className="border border-[#B8AC92] bg-[#EAE2D3] px-2.5 py-1.5 text-left font-display text-[11px] font-bold text-[#1E1B18]"
+                >
+                  Journal
+                </button>
+                <div className="flex gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setBgmMuted(bgmEngine.toggleMute())}
+                    className="flex-1 border border-[#B8AC92] bg-[#EAE2D3] px-2 py-1 font-mono text-[10px] font-bold text-[#1E1B18]"
+                  >
+                    BGM: {bgmMuted ? 'OFF' : 'ON'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSfxMuted(sfxEngine.toggleMute())}
+                    className="flex-1 border border-[#B8AC92] bg-[#EAE2D3] px-2 py-1 font-mono text-[10px] font-bold text-[#1E1B18]"
+                  >
+                    SFX: {sfxMuted ? 'OFF' : 'ON'}
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowTouchPad((p) => !p)}
+                  className="border border-[#B8AC92] bg-[#EAE2D3] px-2.5 py-1 text-left font-mono text-[10px] font-bold text-[#1E1B18]"
+                >
+                  Touch Pad: {showTouchPad ? 'ON' : 'OFF'}
+                </button>
+                <button
+                  type="button"
+                  disabled={isLoading}
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    void saveAndReturnToSlots();
+                  }}
+                  className="border border-[#54121B] bg-[#8B2635] px-2.5 py-1.5 text-left font-display text-[11px] font-bold text-[#F4EFE6]"
+                >
+                  Save &amp; Exit
+                </button>
+              </div>
+            )}
+          </div>
+        ) : (
         <div className="flex flex-wrap items-center justify-end gap-1">
           <button
             type="button"
@@ -1087,6 +1266,7 @@ export function GameHud({ slot }: GameHudProps) {
             <span>[ESC] Save</span>
           </button>
         </div>
+        )}
 
         {worldState.activeEvent &&
           !eventCollapsed &&
@@ -1115,12 +1295,15 @@ export function GameHud({ slot }: GameHudProps) {
       </header>
 
       {/* BOTTOM-CENTER SQUARE QUICK SLOTS & OPTIONAL [?] CONTROLS */}
-      <div className="pointer-events-none fixed right-0 bottom-3 left-0 z-20 flex flex-col items-center gap-2 px-3">
+      <div
+        style={{ bottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}
+        className="pointer-events-none fixed right-0 left-0 z-20 flex flex-col items-center gap-2 px-3"
+      >
         {nearbyEntity && (
           <button
             type="button"
             onClick={() => setActiveEntity(nearbyEntity)}
-            className="brass-bezel pointer-events-auto flex items-center gap-2.5 bg-[#281911]/95 px-4 py-1.5 text-xs text-[#F4EFE6] transition-transform hover:scale-[1.02] active:translate-y-[1px]"
+            className="brass-bezel pointer-events-auto flex items-center gap-2 bg-[#281911]/95 px-3 py-1 text-[11px] text-[#F4EFE6] transition-transform hover:scale-[1.02] active:translate-y-[1px] sm:gap-2.5 sm:px-4 sm:py-1.5 sm:text-xs"
           >
             <span className="keycap-iron px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#C99E4C]">
               E
@@ -1132,6 +1315,54 @@ export function GameHud({ slot }: GameHudProps) {
           </button>
         )}
 
+        {showTouchPad ? (
+          /* Compact Mobile Bottom-Center Pill (Clear of Left Thumbstick & Right Action Arc) */
+          <div className="pointer-events-auto flex items-center gap-1.5 border border-[#7A5C29]/80 bg-[#1E1915]/85 px-2 py-1 shadow-lg">
+            {[0, 1].map((idx) => {
+              const entry = hotbar[idx] ?? null;
+              const isItem = Boolean(entry?.startsWith('item:'));
+              const rawId = isItem && entry ? entry.slice(5) : '';
+              const foundItem = isItem
+                ? inventory.items.find((i) => i.templateId === rawId)
+                : undefined;
+              const itemTpl = isItem ? ITEM_TEMPLATES[rawId] : undefined;
+              const displayItem =
+                foundItem ??
+                (itemTpl
+                  ? { ...itemTpl, id: `hb-${idx}`, quantity: 0 }
+                  : null);
+              if (!displayItem) return null;
+              return (
+                <button
+                  key={idx}
+                  type="button"
+                  disabled={!foundItem}
+                  onClick={() => {
+                    if (foundItem) void useItem(foundItem.id);
+                  }}
+                  className="recessed-socket relative flex h-9 w-9 items-center justify-center border border-[#A67C37]/80 bg-[#211812] disabled:opacity-40"
+                >
+                  <ItemIconCanvas item={displayItem} size={24} />
+                  {foundItem && foundItem.quantity > 1 && (
+                    <span className="absolute right-0.5 bottom-0 bg-[#140F0C]/90 px-0.5 font-mono text-[8px] font-bold text-[#F4EFE6]">
+                      {foundItem.quantity}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => setDrawerTab((p) => (p === 'inventory' ? null : 'inventory'))}
+              title="Open Pack & Gear [I]"
+              className="recessed-socket flex h-9 w-9 items-center justify-center gap-0.5 border border-[#C99E4C] bg-[#3A5A40] text-[#F4EFE6]"
+            >
+              <span className="h-1 w-1 bg-[#F4EFE6]" />
+              <span className="h-1 w-1 bg-[#F4EFE6]" />
+              <span className="h-1 w-1 bg-[#F4EFE6]" />
+            </button>
+          </div>
+        ) : (
         <div className="pointer-events-auto flex items-center gap-2">
           {/* 3 Dedicated Active Skill Slots (Z, X, C) */}
           <div className="flex items-center gap-1.5">
@@ -1324,8 +1555,9 @@ export function GameHud({ slot }: GameHudProps) {
             <HelpCircle className="h-4 w-4" />
           </button>
         </div>
+        )}
 
-        {showControls && (
+        {!showTouchPad && showControls && (
           <div className="parchment-surface brass-bezel px-3.5 py-1 font-mono text-[10px] text-[#5C5346]">
             <strong className="text-[#1E1B18]">WASD</strong> Move{' '}
             <span className="text-[#B8AC92]">|</span>{' '}
@@ -1438,6 +1670,17 @@ export function GameHud({ slot }: GameHudProps) {
             skillCooldowns={skillCooldowns}
           />
         )}
+
+      {isNarrowPortrait && !portraitHintDismissed && (
+        <div className="pointer-events-none fixed top-20 inset-x-0 z-40 flex justify-center px-4">
+          <div
+            onClick={() => setPortraitHintDismissed(true)}
+            className="pointer-events-auto cursor-pointer border border-[#A67C37] bg-[#1E1915]/90 px-3 py-1.5 text-center font-mono text-[10px] text-[#EAE2D3] shadow-lg"
+          >
+            Rotate to landscape for the widest view (tap to dismiss)
+          </div>
+        </div>
+      )}
 
       {multiTabWarning && (
         <div className="pointer-events-none fixed bottom-24 left-1/2 z-50 -translate-x-1/2">

@@ -26,12 +26,13 @@ export function MobileTouchControls({
 }: MobileTouchControlsProps) {
   const padRef = useRef<HTMLDivElement | null>(null);
   const pointerIdRef = useRef<number | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
   const [knobOffset, setKnobOffset] = useState<{ x: number; y: number }>({
     x: 0,
     y: 0,
   });
 
-  const MAX_RADIUS = 36;
+  const MAX_RADIUS = 32;
 
   const updateStick = (clientX: number, clientY: number) => {
     const el = padRef.current;
@@ -55,6 +56,7 @@ export function MobileTouchControls({
 
   const resetStick = () => {
     pointerIdRef.current = null;
+    setIsDragging(false);
     setKnobOffset({ x: 0, y: 0 });
     virtualMoveRef.current = { x: 0, y: 0 };
   };
@@ -64,6 +66,7 @@ export function MobileTouchControls({
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
     pointerIdRef.current = e.pointerId;
+    setIsDragging(true);
     updateStick(e.clientX, e.clientY);
   };
 
@@ -90,7 +93,7 @@ export function MobileTouchControls({
         userSelect: 'none',
       }}
     >
-      {/* Bottom-Left: Virtual Thumbstick */}
+      {/* Bottom-Left: Virtual Thumbstick (~100px, translucent at rest) */}
       <div
         ref={padRef}
         onPointerDown={handlePointerDown}
@@ -99,31 +102,33 @@ export function MobileTouchControls({
         onPointerCancel={handlePointerUp}
         style={{
           touchAction: 'none',
-          bottom: 'max(1.25rem, env(safe-area-inset-bottom))',
-          left: 'max(1.25rem, env(safe-area-inset-left))',
+          bottom: 'max(0.85rem, env(safe-area-inset-bottom))',
+          left: 'max(0.85rem, env(safe-area-inset-left))',
         }}
-        className="pointer-events-auto fixed flex h-28 w-28 items-center justify-center rounded-full border-2 border-[#A67C37]/80 bg-[#1E1915]/55 shadow-[0_6px_20px_rgba(0,0,0,0.55)] backdrop-blur-[1px]"
+        className={`pointer-events-auto fixed flex h-24 w-24 items-center justify-center rounded-full border-2 border-[#A67C37]/85 bg-[#1E1915]/60 shadow-[0_6px_18px_rgba(0,0,0,0.5)] backdrop-blur-[1px] transition-opacity ${
+          isDragging ? 'opacity-95' : 'opacity-55'
+        }`}
       >
-        <div className="pointer-events-none absolute inset-3 rounded-full border border-dashed border-[#C8BFA8]/35" />
+        <div className="pointer-events-none absolute inset-2.5 rounded-full border border-dashed border-[#C8BFA8]/35" />
         <div
           style={{
             transform: `translate(${knobOffset.x}px, ${knobOffset.y}px)`,
           }}
-          className="pointer-events-none h-11 w-11 rounded-full border-2 border-[#C99E4C] bg-[#3B261B]/90 shadow-lg"
+          className="pointer-events-none h-10 w-10 rounded-full border-2 border-[#C99E4C] bg-[#3B261B]/95 shadow-md"
         />
       </div>
 
-      {/* Bottom-Right: Action Cluster */}
+      {/* Bottom-Right: Non-Overlapping Thumb Action Arc */}
       <div
         style={{
           touchAction: 'none',
-          bottom: 'max(1.25rem, env(safe-area-inset-bottom))',
-          right: 'max(1.25rem, env(safe-area-inset-right))',
+          bottom: 'max(0.85rem, env(safe-area-inset-bottom))',
+          right: 'max(0.85rem, env(safe-area-inset-right))',
         }}
-        className="pointer-events-auto fixed flex flex-col items-end gap-2.5"
+        className="pointer-events-auto fixed flex flex-col items-end gap-2"
       >
-        {/* Active Skills Arc (Z / X / C) */}
-        <div className="flex items-center gap-2 pr-2">
+        {/* Outer Upper Arc: Z / X / C Skill Chips (38px-40px) */}
+        <div className="flex items-center gap-2 pr-1">
           {skillKeys.map((k, idx) => {
             const skId = skillHotbar[idx];
             const sk = skId ? SKILL_BY_ID[skId] : undefined;
@@ -138,11 +143,11 @@ export function MobileTouchControls({
                 }}
                 disabled={!sk || cd > 0}
                 title={sk ? sk.name : `Skill Slot ${k.toUpperCase()}`}
-                className="relative flex h-11 w-11 flex-col items-center justify-center rounded-full border-2 border-[#A67C37]/85 bg-[#281911]/85 font-display text-[11px] font-bold text-[#F4EFE6] shadow-md active:scale-95 disabled:opacity-40"
+                className="relative flex h-10 w-10 flex-col items-center justify-center rounded-full border-2 border-[#A67C37]/85 bg-[#281911]/80 font-display text-[10px] font-bold text-[#F4EFE6] shadow-md active:scale-95 disabled:opacity-40"
               >
                 <span className="uppercase">{k}</span>
                 {cd > 0 && (
-                  <span className="font-mono text-[9px] text-[#F7D046]">
+                  <span className="font-mono text-[8px] text-[#F7D046]">
                     {Math.ceil(cd)}
                   </span>
                 )}
@@ -151,7 +156,7 @@ export function MobileTouchControls({
           })}
         </div>
 
-        {/* Primary Action Buttons (Jump, Interact [E], Attack) */}
+        {/* Inner Primary Row: JMP (44px), E (44px), ATK (58px) */}
         <div className="flex items-end gap-2.5">
           <button
             type="button"
@@ -159,10 +164,10 @@ export function MobileTouchControls({
               e.preventDefault();
               triggerSyntheticKey(' ');
             }}
-            className="flex h-12 w-12 flex-col items-center justify-center rounded-full border-2 border-[#C8BFA8]/80 bg-[#2A221C]/85 font-display text-[9px] font-bold text-[#F4EFE6] shadow-lg active:scale-95"
+            className="flex h-11 w-11 flex-col items-center justify-center rounded-full border-2 border-[#C8BFA8]/80 bg-[#2A221C]/85 font-display text-[8px] font-bold text-[#F4EFE6] shadow-lg active:scale-95"
           >
-            <Wind className="h-4 w-4 text-[#C99E4C]" />
-            <span>JUMP</span>
+            <Wind className="h-3.5 w-3.5 text-[#C99E4C]" />
+            <span>JMP</span>
           </button>
 
           <button
@@ -171,14 +176,14 @@ export function MobileTouchControls({
               e.preventDefault();
               triggerSyntheticKey('e');
             }}
-            className={`flex h-13 w-13 flex-col items-center justify-center rounded-full border-2 font-display text-[9px] font-bold shadow-lg active:scale-95 ${
+            className={`flex h-11 w-11 flex-col items-center justify-center rounded-full border-2 font-display text-[8px] font-bold shadow-lg active:scale-95 ${
               hasNearbyInteractable
                 ? 'border-[#F7D046] bg-[#3A5A40]/95 text-[#F4EFE6]'
                 : 'border-[#A67C37]/80 bg-[#281911]/85 text-[#C8BFA8]'
             }`}
           >
-            <Hand className="h-4 w-4" />
-            <span>[E]</span>
+            <Hand className="h-3.5 w-3.5" />
+            <span>E</span>
           </button>
 
           <button
@@ -187,7 +192,7 @@ export function MobileTouchControls({
               e.preventDefault();
               triggerSyntheticKey('j');
             }}
-            className="wax-seal flex h-16 w-16 flex-col items-center justify-center rounded-full border-2 border-[#C99E4C] font-display text-[11px] font-bold text-[#F4EFE6] shadow-xl active:scale-95"
+            className="wax-seal flex h-14 w-14 flex-col items-center justify-center rounded-full border-2 border-[#C99E4C] font-display text-[10px] font-bold text-[#F4EFE6] shadow-xl active:scale-95"
           >
             <Sword className="h-5 w-5" />
             <span>ATK</span>

@@ -270,7 +270,7 @@ export function InteractionModal({
       role="dialog"
       aria-modal="true"
     >
-      <div className="parchment-surface brass-bezel ink-fade-in parchment-scroll max-h-[88vh] w-full max-w-lg overflow-y-auto">
+      <div className="parchment-surface brass-bezel ink-fade-in parchment-scroll max-h-[88dvh] w-full max-w-[95vw] overflow-y-auto sm:max-w-lg">
         {/* Header */}
         <div className="leather-binding flex items-center justify-between gap-3 border-b border-[#7A5C29] px-5 py-3.5 text-[#F4EFE6]">
           <div className="flex items-center gap-3">

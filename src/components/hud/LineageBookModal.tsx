@@ -494,7 +494,7 @@ export function LineageBookModal({
       aria-modal="true"
       aria-label="Dynasty Lineage Book"
     >
-      <div className="parchment-surface brass-bezel ink-fade-in flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden">
+      <div className="parchment-surface brass-bezel ink-fade-in flex max-h-[88dvh] w-full max-w-[95vw] flex-col overflow-hidden sm:max-w-4xl">
         <div className="leather-binding flex items-center justify-between border-b border-[#7A5C29] px-6 py-4 text-[#F4EFE6]">
           <div className="flex items-center gap-3">
             <GitBranch className="h-5 w-5 text-[#C99E4C]" />

@@ -259,9 +259,10 @@ export function buildGrogKragKingdomGrid(): TileType[][] {
   rect(g, 7, 6, 15, 12, 'dirt');
   building(g, 9, 5, 9, 4, 'tavern_roof', 'tavern_wall', 13);
 
-  // Sunken Pit-Fighter Arena (Central Plaza)
-  rect(g, 23, 17, 17, 13, 'wilds_path');
-  rect(g, 26, 19, 11, 9, 'dirt');
+  // Sunken Pit-Fighter Arena (Enclosed Stone Ring with North Gate)
+  rect(g, 24, 18, 15, 12, 'wall');
+  rect(g, 25, 19, 13, 10, 'dirt');
+  rect(g, 30, 18, 3, 1, 'wilds_path');
 
   // Scrap-Iron Forge & War-Camp Commons (East)
   rect(g, 43, 8, 15, 13, 'dirt');

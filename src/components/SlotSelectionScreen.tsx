@@ -6,15 +6,24 @@ import {
   Download,
   Feather,
   Flame,
+  GitBranch,
   ScrollText,
   Trash2,
   Upload,
 } from 'lucide-react';
 import { RACE_BY_ID } from '../core/data/races';
 import { formatGold } from '../core/engine/worldActions';
-import type { CharacterGender, SaveSlotData, SlotId } from '../core/types/saveSlot';
+import type { LegacyLineageInput } from '../core/factories/createSaveSlot';
+import type {
+  CharacterGender,
+  HallOfFameEntry,
+  HeirloomClaim,
+  SaveSlotData,
+  SlotId,
+} from '../core/types/saveSlot';
 import { SLOT_IDS, useSlotManager } from '../store/useSlotManager';
 import { CompendiumModal } from './CompendiumModal';
+import { LineageBookModal } from './hud/LineageBookModal';
 
 const ROMAN_NUMERALS: Record<SlotId, string> = {
   1: 'I',
@@ -26,7 +35,15 @@ interface SlotCardProps {
   slotId: SlotId;
   slot: SaveSlotData | null;
   isBusy: boolean;
-  onCreate: (slotId: SlotId, name: string, ironman: boolean, gender: CharacterGender) => void;
+  eligibleAncestors: HallOfFameEntry[];
+  heirloomClaims: Record<string, HeirloomClaim>;
+  onCreate: (
+    slotId: SlotId,
+    name: string,
+    ironman: boolean,
+    gender: CharacterGender,
+    legacy?: LegacyLineageInput | null
+  ) => void;
   onLoad: (slotId: SlotId) => void;
   onDelete: (slotId: SlotId) => void;
   onImport: (slotId: SlotId, rawJson: string) => void;
@@ -36,6 +53,8 @@ function SlotLedgerCard({
   slotId,
   slot,
   isBusy,
+  eligibleAncestors,
+  heirloomClaims,
   onCreate,
   onLoad,
   onDelete,
@@ -44,6 +63,10 @@ function SlotLedgerCard({
   const [nameInput, setNameInput] = useState('');
   const [genderInput, setGenderInput] = useState<CharacterGender>('male');
   const [ironmanMode, setIronmanMode] = useState(false);
+  const [legacyMode, setLegacyMode] = useState(false);
+  const [ancestorId, setAncestorId] = useState<string>('');
+  const [dynastyInput, setDynastyInput] = useState<string>('');
+  const [heirloomKey, setHeirloomKey] = useState<string>('');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -73,13 +96,51 @@ function SlotLedgerCard({
     URL.revokeObjectURL(url);
   };
 
+  const selectedAncestor =
+    eligibleAncestors.find((a) => a.id === ancestorId) ?? eligibleAncestors[0];
+  const ancestorPool = selectedAncestor
+    ? selectedAncestor.archivedItems && selectedAncestor.archivedItems.length > 0
+      ? selectedAncestor.archivedItems
+      : (selectedAncestor.heirloomLoadout ?? []).map((h, i) => ({
+          itemKey: `${i}-${h.templateId}`,
+          templateId: h.templateId,
+          name: h.name,
+        }))
+    : [];
+  const firstAvailableHeirloom = ancestorPool.find(
+    (h) => !heirloomClaims[`${selectedAncestor?.id ?? ''}::${h.itemKey}`]
+  );
+  const selectedHeirloom =
+    ancestorPool.find((h) => h.itemKey === heirloomKey) ??
+    firstAvailableHeirloom ??
+    null;
+  const selectedHeirloomClaim =
+    selectedAncestor && selectedHeirloom
+      ? heirloomClaims[`${selectedAncestor.id}::${selectedHeirloom.itemKey}`]
+      : undefined;
+
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (!nameInput.trim() || isBusy) return;
-    onCreate(slotId, nameInput.trim(), ironmanMode, genderInput);
+    const validHeirloom =
+      selectedHeirloom && !selectedHeirloomClaim ? selectedHeirloom : null;
+    const legacyPayload: LegacyLineageInput | null =
+      legacyMode && selectedAncestor
+        ? {
+            ancestor: selectedAncestor,
+            heirloomTemplateId: validHeirloom?.templateId ?? null,
+            heirloomItemKey: validHeirloom?.itemKey ?? null,
+            dynastyName:
+              dynastyInput.trim() || selectedAncestor.dynastyName || null,
+          }
+        : null;
+    onCreate(slotId, nameInput.trim(), ironmanMode, genderInput, legacyPayload);
     setNameInput('');
     setGenderInput('male');
     setIronmanMode(false);
+    setLegacyMode(false);
+    setDynastyInput('');
+    setHeirloomKey('');
   };
 
   return (
@@ -177,6 +238,92 @@ function SlotLedgerCard({
                   Ironman (Permadeath)
                 </span>
               </label>
+
+              {eligibleAncestors.length > 0 && (
+                <div className="space-y-1.5 border border-[#A67C37] bg-[#EAE2D3]/75 p-2 text-xs">
+                  <label className="flex cursor-pointer items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={legacyMode}
+                      onChange={(e) => setLegacyMode(e.target.checked)}
+                      disabled={isBusy}
+                      className="accent-[#7A5C29]"
+                    />
+                    <span className="font-display text-[11px] font-bold tracking-wide text-[#7A5C29] uppercase">
+                      Start Legacy Lineage (NG+)
+                    </span>
+                  </label>
+                  {legacyMode && selectedAncestor && (
+                    <div className="space-y-1.5 pt-1">
+                      <select
+                        value={selectedAncestor.id}
+                        onChange={(e) => {
+                          setAncestorId(e.target.value);
+                          setHeirloomKey('');
+                        }}
+                        className="w-full border border-[#B8AC92] bg-[#F4EFE6] px-2 py-1 text-[11px] text-[#1E1B18]"
+                      >
+                        {eligibleAncestors.map((anc) => {
+                          const inhRace =
+                            RACE_BY_ID[anc.lastRace ?? anc.race]?.name ??
+                            anc.race;
+                          return (
+                            <option key={anc.id} value={anc.id}>
+                              {anc.name} (Lv.{anc.level} · Gen.{anc.generation ?? 1} · {inhRace})
+                            </option>
+                          );
+                        })}
+                      </select>
+                      <div className="text-[10px] font-semibold text-[#3A5A40]">
+                        Bloodline Inheritance: Born as{' '}
+                        {RACE_BY_ID[selectedAncestor.lastRace ?? selectedAncestor.race]
+                          ?.name ?? selectedAncestor.race}{' '}
+                        (Gen. {(selectedAncestor.generation ?? 1) + 1}) · +2 All Stats &amp; +150g
+                      </div>
+                      <input
+                        type="text"
+                        maxLength={20}
+                        value={dynastyInput}
+                        onChange={(e) => setDynastyInput(e.target.value)}
+                        placeholder={
+                          selectedAncestor.dynastyName
+                            ? `Dynasty: ${selectedAncestor.dynastyName}`
+                            : 'Dynasty / Family Name (optional)...'
+                        }
+                        className="w-full border border-[#B8AC92] bg-[#F4EFE6] px-2 py-1 text-[11px] text-[#1E1B18]"
+                      />
+                      {ancestorPool.length > 0 ? (
+                        <select
+                          value={selectedHeirloom?.itemKey ?? ''}
+                          onChange={(e) => setHeirloomKey(e.target.value)}
+                          className="w-full border border-[#B8AC92] bg-[#F4EFE6] px-2 py-1 text-[11px] text-[#1E1B18]"
+                        >
+                          {ancestorPool.map((h) => {
+                            const claim =
+                              heirloomClaims[`${selectedAncestor.id}::${h.itemKey}`];
+                            return (
+                              <option
+                                key={h.itemKey}
+                                value={h.itemKey}
+                                disabled={Boolean(claim)}
+                              >
+                                {h.name}{' '}
+                                {claim
+                                  ? `(Currently claimed by ${claim.claimedByName})`
+                                  : '(Available)'}
+                              </option>
+                            );
+                          })}
+                        </select>
+                      ) : (
+                        <p className="text-[10px] italic text-[#5C5346]">
+                          No heirloom items archived for this ancestor.
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
 
               <button
                 type="submit"
@@ -386,12 +533,15 @@ export function SlotSelectionScreen() {
     compendium,
     isLoading,
     error,
+    multiTabWarning,
+    dismissMultiTabWarning,
     createSlot,
     loadSlot,
     deleteSlot,
     importSlot,
   } = useSlotManager();
   const [compendiumOpen, setCompendiumOpen] = useState(false);
+  const [lineageOpen, setLineageOpen] = useState(false);
 
   const discoveredRaces = Object.keys(compendium.discoveredRaces).length;
   const discoveredMonsters = Object.keys(
@@ -415,7 +565,7 @@ export function SlotSelectionScreen() {
             time, steel, hunger, and the marks you leave in ink.
           </p>
 
-          <div className="mt-5 flex justify-center">
+          <div className="mt-5 flex flex-wrap justify-center gap-3">
             <button
               type="button"
               onClick={() => setCompendiumOpen(true)}
@@ -427,10 +577,28 @@ export function SlotSelectionScreen() {
                 {discoveredRaces}R &middot; {discoveredMonsters}M
               </span>
             </button>
+            <button
+              type="button"
+              onClick={() => setLineageOpen(true)}
+              className="brass-bezel inline-flex items-center gap-2.5 bg-[#2B1B12] px-5 py-2 font-display text-xs font-bold tracking-wider text-[#F4EFE6] uppercase transition-colors hover:bg-[#3B261B] active:translate-y-[1px]"
+            >
+              <GitBranch className="h-4 w-4 text-[#C99E4C]" />
+              <span>Lineage Book</span>
+            </button>
           </div>
         </header>
 
         <div className="ink-divider mx-auto max-w-3xl opacity-60" />
+
+        {multiTabWarning && (
+          <div
+            onClick={dismissMultiTabWarning}
+            role="status"
+            className="mt-4 cursor-pointer border border-[#A67C37] bg-[#3D141C] px-4 py-2.5 text-center font-mono text-xs text-[#F4EFE6]"
+          >
+            ⚠ Another browser tab saved progress. Refresh this tab to see the latest ledgers (click to dismiss).
+          </div>
+        )}
 
         {error && (
           <div
@@ -452,6 +620,8 @@ export function SlotSelectionScreen() {
               slotId={slotId}
               slot={slots[slotId]}
               isBusy={isLoading}
+              eligibleAncestors={compendium.hallOfFame ?? []}
+              heirloomClaims={compendium.heirloomClaims ?? {}}
               onCreate={createSlot}
               onLoad={loadSlot}
               onDelete={deleteSlot}
@@ -469,6 +639,13 @@ export function SlotSelectionScreen() {
       <CompendiumModal
         isOpen={compendiumOpen}
         onClose={() => setCompendiumOpen(false)}
+        compendium={compendium}
+      />
+
+      <LineageBookModal
+        isOpen={lineageOpen}
+        onClose={() => setLineageOpen(false)}
+        slots={slots}
         compendium={compendium}
       />
     </div>

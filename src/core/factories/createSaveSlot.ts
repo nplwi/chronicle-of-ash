@@ -1,19 +1,40 @@
+import { ITEM_TEMPLATES } from '../data/items';
 import { DEFAULT_LOCATION_ID } from '../data/locations';
 import type {
   CharacterGender,
+  HallOfFameEntry,
   InventoryItem,
+  RaceId,
   SaveSlotData,
   SlotId,
 } from '../types/saveSlot';
+
+export interface LegacyLineageInput {
+  ancestor: HallOfFameEntry;
+  heirloomTemplateId?: string | null;
+  heirloomItemKey?: string | null;
+  dynastyName?: string | null;
+}
 
 export function createInitialSaveSlot(
   slotId: SlotId,
   rawName: string,
   ironman = false,
-  gender: CharacterGender = 'male'
+  gender: CharacterGender = 'male',
+  legacy?: LegacyLineageInput | null
 ): SaveSlotData {
   const name = rawName.trim() || 'Wanderer';
   const now = new Date().toISOString();
+  const characterId = `char-${slotId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const baseStat = legacy ? 7 : 5;
+  const startingGold = legacy ? 150 : 0;
+  const generation = legacy ? (legacy.ancestor.generation ?? 1) + 1 : 1;
+  const inheritedRace: RaceId = legacy
+    ? (legacy.ancestor.lastRace ?? legacy.ancestor.race)
+    : 'human';
+  const dynastyName = legacy
+    ? legacy.dynastyName?.trim() || legacy.ancestor.dynastyName || null
+    : null;
 
   const tatteredOutfit: InventoryItem = {
     id: `item-tattered-cloth-${slotId}`,
@@ -26,6 +47,40 @@ export function createInitialSaveSlot(
     description:
       'Threadbare linen tunic and patched breeches, stained with road dust and old ash. Offers no real protection.',
   };
+
+  const startingItems: InventoryItem[] = [tatteredOutfit];
+  let heirloomName: string | null = null;
+  if (legacy?.heirloomTemplateId) {
+    const tpl = ITEM_TEMPLATES[legacy.heirloomTemplateId];
+    if (tpl) {
+      const archivedEntry = legacy.ancestor.archivedItems?.find(
+        (h) =>
+          (legacy.heirloomItemKey && h.itemKey === legacy.heirloomItemKey) ||
+          h.templateId === tpl.templateId
+      );
+      const ancestralEntry = legacy.ancestor.heirloomLoadout?.find(
+        (h) => h.templateId === tpl.templateId
+      );
+      heirloomName = tpl.name;
+      startingItems.push({
+        ...tpl,
+        id: `item-heirloom-${slotId}-${Date.now()}`,
+        quantity: 1,
+        enchantment:
+          archivedEntry?.enchantment ?? ancestralEntry?.enchantment ?? undefined,
+        heirloomFrom: {
+          ancestorId: legacy.ancestor.id,
+          ancestorName: legacy.ancestor.name,
+          generation: legacy.ancestor.generation ?? 1,
+          dynastyName,
+          itemKey:
+            legacy.heirloomItemKey ??
+            archivedEntry?.itemKey ??
+            tpl.templateId,
+        },
+      });
+    }
+  }
 
   return {
     slotId,
@@ -61,26 +116,30 @@ export function createInitialSaveSlot(
       },
     },
     character: {
+      characterId,
+      parentId: legacy ? (legacy.ancestor.characterId ?? legacy.ancestor.id) : null,
+      dynastyName,
       name,
       gender,
-      race: 'human',
+      race: inheritedRace,
+      originRace: inheritedRace,
       level: 1,
       xp: 0,
       statPoints: 0,
       skillPoints: 0,
       stats: {
-        str: 5,
-        agi: 5,
-        vit: 5,
-        int: 5,
-        dex: 5,
-        cha: 5,
+        str: baseStat,
+        agi: baseStat,
+        vit: baseStat,
+        int: baseStat,
+        dex: baseStat,
+        cha: baseStat,
       },
       vitals: {
-        hp: 50,
-        maxHp: 50,
-        mp: 25,
-        maxMp: 25,
+        hp: legacy ? 70 : 50,
+        maxHp: legacy ? 70 : 50,
+        mp: legacy ? 35 : 25,
+        maxMp: legacy ? 35 : 25,
         stamina: 100,
         maxStamina: 100,
         hunger: 100,
@@ -88,6 +147,9 @@ export function createInitialSaveSlot(
       skills: {},
       titles: [],
       activeTitle: null,
+      generation,
+      ancestorName: legacy ? legacy.ancestor.name : null,
+      discoveredRaces: [inheritedRace],
       reputation: {
         renown: 0,
         infamy: 0,
@@ -100,9 +162,9 @@ export function createInitialSaveSlot(
       activeBuffs: [],
     },
     inventory: {
-      gold: 0,
-      maxWeight: 30,
-      items: [tatteredOutfit],
+      gold: startingGold,
+      maxWeight: legacy ? 34 : 30,
+      items: startingItems,
       equipped: {
         head: null,
         body: tatteredOutfit.id,
@@ -121,7 +183,9 @@ export function createInitialSaveSlot(
         hour: 8,
         locationId: DEFAULT_LOCATION_ID,
         category: 'arrival',
-        text: `${name} arrived at the Ashford Outskirts with empty pockets, wearing only a tattered cloth outfit.`,
+        text: legacy
+          ? `${name} (Gen. ${generation}, heir of ${legacy.ancestor.name}) arrived at Ashford Outskirts with 150g, Legacy Blessing (+2 All Stats)${heirloomName ? `, and the heirloom ${heirloomName}` : ''}.`
+          : `${name} arrived at the Ashford Outskirts with empty pockets, wearing only a tattered cloth outfit.`,
       },
     ],
   };

@@ -107,7 +107,7 @@ interface InteractionModalProps {
   onApplyOutcome: (input: WorldOutcomeInput) => Promise<void>;
   onUpdateSlot: (updater: (slot: SaveSlotData) => SaveSlotData) => Promise<void>;
   onDiscoverRace: (raceId: RaceId) => Promise<void>;
-  onRetire?: () => Promise<void>;
+  onRetire?: (dynastyName?: string) => Promise<void>;
   onTriggerMetamorphosis?: (fromRace: RaceId, toRace: RaceId) => void;
   onStartArena?: (tier: ArenaTier) => void;
 }
@@ -150,6 +150,7 @@ export function InteractionModal({
   const [jailFeedback, setJailFeedback] = useState<string | null>(null);
   const [companionFeedback, setCompanionFeedback] = useState<string | null>(null);
   const [auctionMsg, setAuctionMsg] = useState<string | null>(null);
+  const [retireDynastyInput, setRetireDynastyInput] = useState('');
   const [isFishingCasting, setIsFishingCasting] = useState(false);
   const [fishingCursor, setFishingCursor] = useState(50);
   const [fishingResult, setFishingResult] = useState<string | null>(null);
@@ -675,6 +676,7 @@ export function InteractionModal({
                     },
                     character: {
                       ...s.character,
+                      jailEscapeCount: (s.character.jailEscapeCount ?? 0) + 1,
                       reputation: {
                         ...s.character.reputation,
                         infamy: s.character.reputation.infamy + 5,
@@ -1503,11 +1505,17 @@ export function InteractionModal({
                         </div>
                         <button
                           type="button"
-                          onClick={() =>
+                          onClick={() => {
+                            if (item.heirloomFrom) {
+                              const ok = window.confirm(
+                                `Heirloom "${item.name}" [Heirloom — Gen. ${item.heirloomFrom.generation}] will be sold permanently. Are you sure you want to sell it?`
+                              );
+                              if (!ok) return;
+                            }
                             onUpdateSlot((s) =>
                               sellToCityMarket(s, currentCityId, item.id)
-                            )
-                          }
+                            );
+                          }}
                           className="border border-[#3A5A40] bg-[#3A5A40] px-2.5 py-1 font-mono text-[11px] text-[#F4EFE6] hover:bg-[#2F4A34]"
                         >
                           Sell 1
@@ -2591,15 +2599,29 @@ export function InteractionModal({
               ) : (
                 <div className="space-y-2 border border-[#8B2635] bg-[#8B2635]/10 p-3">
                   <p className="text-xs font-semibold text-[#8B2635]">
-                    This permanently seals this Ledger as Retired and returns you
-                    to the Title Screen. Continue?
+                    This character will be permanently archived in the Vault of Legends
+                    and this Ledger slot will be freed for a new descendant. Continue?
                   </p>
+                  <input
+                    type="text"
+                    maxLength={20}
+                    value={retireDynastyInput}
+                    onChange={(e) => setRetireDynastyInput(e.target.value)}
+                    placeholder={
+                      character.dynastyName
+                        ? `Dynasty: ${character.dynastyName}`
+                        : 'Dynasty / Family Name (optional)...'
+                    }
+                    className="w-full border border-[#B8AC92] bg-[#F4EFE6] px-2.5 py-1 text-xs text-[#1E1B18]"
+                  />
                   <div className="flex gap-2">
                     <button
                       type="button"
                       onClick={() => {
                         onClose();
-                        if (onRetire) void onRetire();
+                        if (onRetire) {
+                          void onRetire(retireDynastyInput.trim() || undefined);
+                        }
                       }}
                       className="flex-1 bg-[#8B2635] px-3 py-1.5 text-xs font-semibold text-[#F4EFE6]"
                     >
@@ -2619,16 +2641,20 @@ export function InteractionModal({
           )}
 
           {entity.kind === 'estate_door' && (() => {
-            const owned = Boolean(prop.estateOwned || prop.chestUnlocked);
+            const ownedZones =
+              prop.ownedEstateZones ??
+              (prop.estateOwned ? ['ashford_outskirts'] : []);
+            const ownedInKingdom = ownedZones.includes(currentCityId);
+            const ownedAnywhere = Boolean(prop.estateOwned || prop.chestUnlocked);
             const deedPrice = getPropertyDeedPrice(slot, ESTATE_DEED_PRICE);
             return (
               <div className="space-y-3">
                 <p className="text-xs text-[#5C5346]">
-                  {owned
+                  {ownedInKingdom
                     ? 'Your private residence awaits inside. Enter to manage estate upgrades, rest in your Royal Canopy Bed, swap gear loadouts, or craft at home.'
-                    : `Purchase a Personal Estate Deed (${deedPrice}g${homelandActive ? ' · 50% Homeland Discount' : ''}) to unlock your private interior and install functional upgrades across kingdoms.`}
+                    : `Purchase a Personal Estate Deed in this kingdom (${deedPrice}g${homelandActive ? ' · 50% Homeland Discount' : ''}) to expand your royal holdings (${ownedZones.length}/6 kingdoms owned).`}
                 </p>
-                {!owned ? (
+                {!ownedInKingdom && (
                   <button
                     type="button"
                     disabled={inventory.gold < deedPrice}
@@ -2640,7 +2666,8 @@ export function InteractionModal({
                   >
                     Buy Personal Estate Deed ({deedPrice}g)
                   </button>
-                ) : (
+                )}
+                {ownedAnywhere && (
                   <button
                     type="button"
                     onClick={async () => {

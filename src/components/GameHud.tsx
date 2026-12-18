@@ -145,6 +145,10 @@ export function GameHud({ slot }: GameHudProps) {
     retireActiveCharacter,
     discoverRace,
     updateSlot,
+    achievementToasts,
+    dismissAchievementToast,
+    multiTabWarning,
+    dismissMultiTabWarning,
     isLoading,
   } = useSlotManager();
 
@@ -171,6 +175,31 @@ export function GameHud({ slot }: GameHudProps) {
     wave: number;
     totalWaves: number;
   } | null>(null);
+  const [arenaToast, setArenaToast] = useState<{
+    kind: 'victory' | 'defeat';
+    tierName: string;
+    gold?: number;
+    rep?: number;
+    merit?: number;
+    title?: string;
+    itemTemplateId?: string;
+    itemName?: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!arenaToast) return;
+    const timer = window.setTimeout(() => setArenaToast(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [arenaToast]);
+
+  useEffect(() => {
+    if (achievementToasts.length === 0) return;
+    const latest = achievementToasts[0];
+    const timer = window.setTimeout(() => {
+      dismissAchievementToast(latest.id);
+    }, 4500);
+    return () => window.clearTimeout(timer);
+  }, [achievementToasts, dismissAchievementToast]);
   const [hoveredQuickSlot, setHoveredQuickSlot] = useState<{
     title: string;
     tag: string;
@@ -375,7 +404,12 @@ export function GameHud({ slot }: GameHudProps) {
   const handlePlayerDamaged = (damage: number) => {
     if (character.vitals.hp - damage <= 0) {
       if (activeArena) {
+        const lostDef = ARENA_TIERS.find((t) => t.tier === activeArena.tier);
         setActiveArena(null);
+        setArenaToast({
+          kind: 'defeat',
+          tierName: lostDef?.name ?? activeArena.tier,
+        });
         void updateSlot((s) => ({
           ...s,
           character: {
@@ -492,6 +526,7 @@ export function GameHud({ slot }: GameHudProps) {
         estateReturnZone={slot.property?.estateReturnZone}
         estateOwned={Boolean(slot.property?.estateOwned || slot.property?.chestUnlocked)}
         playerName={character.name}
+        activeTitle={character.activeTitle}
         activeArena={activeArena}
         onArenaWaveClear={() => {
           if (!activeArena) return;
@@ -503,9 +538,25 @@ export function GameHud({ slot }: GameHudProps) {
             });
           } else {
             const wonTier = activeArena.tier;
+            const def = ARENA_TIERS.find((t) => t.tier === wonTier);
+            const rewardTpl = def?.rewardItemId
+              ? ITEM_TEMPLATES[def.rewardItemId]
+              : undefined;
             setActiveArena(null);
             sfxEngine.playLevelUp();
             void updateSlot((s) => completeArenaTournament(s, wonTier));
+            if (def) {
+              setArenaToast({
+                kind: 'victory',
+                tierName: def.name,
+                gold: def.rewardGold,
+                rep: def.rewardRep,
+                merit: def.rewardMerit,
+                title: def.rewardTitle,
+                itemTemplateId: rewardTpl?.templateId,
+                itemName: rewardTpl?.name,
+              });
+            }
           }
         }}
         isModalOpen={
@@ -687,6 +738,9 @@ export function GameHud({ slot }: GameHudProps) {
                 </div>
                 <p className="truncate text-xs italic text-[#5C5346]">
                   {raceName}
+                  {(character.generation ?? 1) > 1
+                    ? ` · Gen. ${character.generation}`
+                    : ''}
                   {character.activeTitle ? ` · ${character.activeTitle}` : ''}
                 </p>
               </div>
@@ -1348,6 +1402,93 @@ export function GameHud({ slot }: GameHudProps) {
           onApplyOutcome={applyOutcome}
           onClose={() => setFishingEntity(null)}
         />
+      )}
+
+      {multiTabWarning && (
+        <div className="pointer-events-none fixed bottom-24 left-1/2 z-50 -translate-x-1/2">
+          <div
+            onClick={dismissMultiTabWarning}
+            className="pointer-events-auto cursor-pointer border-2 border-[#A67C37] bg-[#3D141C]/95 px-4 py-2 text-center font-mono text-[11px] text-[#F4EFE6] shadow-xl"
+          >
+            ⚠ Another browser tab saved progress. Refresh this tab to avoid stale overwrites (click to dismiss).
+          </div>
+        </div>
+      )}
+
+      {arenaToast && (
+        <div className="pointer-events-none fixed top-16 left-1/2 z-50 -translate-x-1/2">
+          <div
+            onClick={() => setArenaToast(null)}
+            className={`pointer-events-auto cursor-pointer border-2 px-5 py-3 text-center shadow-2xl ${
+              arenaToast.kind === 'victory'
+                ? 'border-[#A67C37] bg-[#1E1915]/95'
+                : 'border-[#8B2635] bg-[#241315]/95'
+            }`}
+          >
+            {arenaToast.kind === 'victory' ? (
+              <div className="space-y-1.5">
+                <div className="font-display text-[11px] font-bold tracking-widest text-[#F7D046] uppercase">
+                  ★ {arenaToast.tierName} Victory ★
+                </div>
+                <div className="flex flex-wrap items-center justify-center gap-3 font-mono text-xs text-[#F4EFE6]">
+                  <span className="text-[#F7D046]">+{arenaToast.gold}g</span>
+                  <span className="text-[#87C38F]">+{arenaToast.rep} Rep Grog-Krag</span>
+                  <span className="text-[#C99E4C]">+{arenaToast.merit} Guild Merit</span>
+                </div>
+                {arenaToast.title && (
+                  <div className="font-display text-xs font-bold text-[#F4EFE6]">
+                    New Title Unlocked:{' '}
+                    <span className="text-[#F7D046]">&ldquo;{arenaToast.title}&rdquo;</span>
+                  </div>
+                )}
+                {arenaToast.itemTemplateId && ITEM_TEMPLATES[arenaToast.itemTemplateId] && (
+                  <div className="mx-auto inline-flex items-center gap-2 border border-[#7A5C29] bg-[#2A2018] px-2.5 py-1 text-xs text-[#F4EFE6]">
+                    <ItemIconCanvas
+                      item={{
+                        ...ITEM_TEMPLATES[arenaToast.itemTemplateId],
+                        id: `toast-${arenaToast.itemTemplateId}`,
+                        quantity: 1,
+                      }}
+                      size={22}
+                    />
+                    <span>Arena Reward: {arenaToast.itemName}</span>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-1">
+                <div className="font-display text-xs font-bold tracking-wider text-[#E88A96] uppercase">
+                  Defeated in {arenaToast.tierName}
+                </div>
+                <div className="font-mono text-[11px] text-[#EAE2D3]">
+                  Pulled safely outside the gate at 1 HP (Ironman intact).
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {achievementToasts.length > 0 && (
+        <div className="pointer-events-none fixed top-20 left-1/2 z-50 flex -translate-x-1/2 flex-col gap-2">
+          {achievementToasts.map((toast) => (
+            <div
+              key={toast.id}
+              onClick={() => dismissAchievementToast(toast.id)}
+              className="pointer-events-auto cursor-pointer border-2 border-[#A67C37] bg-[#1E1915]/95 px-4 py-2 text-center shadow-xl"
+            >
+              <div className="font-display text-[10px] font-bold tracking-widest text-[#F7D046] uppercase">
+                ★ Deed Unlocked ★
+              </div>
+              <div className="font-display text-sm font-bold text-[#F4EFE6]">
+                {toast.name}
+              </div>
+              <div className="font-mono text-[10px] text-[#C99E4C]">
+                Title Earned: &ldquo;{toast.titleReward}&rdquo;
+              </div>
+            </div>
+          ))}
+        </div>
       )}
 
       {metamorphosisCutscene && (

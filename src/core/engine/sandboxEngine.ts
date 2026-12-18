@@ -737,8 +737,11 @@ export function giftToCompanion(
 
 export function buyEstateDeed(slot: SaveSlotData): SaveSlotData {
   const prop = getPropertyState(slot);
+  const zoneId = slot.worldState.currentLocationId;
+  const ownedZones = prop.ownedEstateZones ?? (prop.estateOwned ? ['ashford_outskirts'] : []);
   const price = getPropertyDeedPrice(slot, ESTATE_DEED_PRICE);
-  if (prop.estateOwned || slot.inventory.gold < price) return slot;
+  if (ownedZones.includes(zoneId) || slot.inventory.gold < price) return slot;
+  const nextOwnedZones = [...ownedZones, zoneId];
   return {
     ...slot,
     updatedAt: new Date().toISOString(),
@@ -749,6 +752,7 @@ export function buyEstateDeed(slot: SaveSlotData): SaveSlotData {
     property: {
       ...prop,
       estateOwned: true,
+      ownedEstateZones: nextOwnedZones,
       chestUnlocked: true,
     },
     chronicles: [
@@ -756,9 +760,9 @@ export function buyEstateDeed(slot: SaveSlotData): SaveSlotData {
         id: `chronicle-${slot.slotId}-estate-${Date.now()}`,
         day: slot.worldState.day,
         hour: slot.worldState.hour,
-        locationId: slot.worldState.currentLocationId,
+        locationId: zoneId,
         category: 'milestone' as const,
-        text: `Purchased a Personal Estate Deed for ${price}g!`,
+        text: `Purchased a Personal Estate Deed in ${zoneId} for ${price}g!`,
       },
       ...slot.chronicles,
     ].slice(0, 100),
@@ -1105,6 +1109,8 @@ export function completeArenaTournament(
       ...slot.character,
       titles: nextTitles,
       activeTitle: slot.character.activeTitle ?? def.rewardTitle,
+      pitChampionCleared:
+        tier === 'champion' ? true : slot.character.pitChampionCleared,
       reputation: {
         ...slot.character.reputation,
         factions: {

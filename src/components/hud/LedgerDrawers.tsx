@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { sfxEngine } from '../../core/audio/sfxEngine';
+import { ACHIEVEMENTS } from '../../core/data/achievements';
 import { ITEM_TEMPLATES } from '../../core/data/items';
 import { ANCIENT_OBELISKS } from '../../core/data/obelisks';
 import { PET_CATALOG } from '../../core/data/pets';
@@ -43,6 +44,7 @@ import type {
   StatKey,
 } from '../../core/types/saveSlot';
 import { useSlotManager } from '../../store/useSlotManager';
+import { LineageTreeView } from './LineageBookModal';
 import {
   ItemIconCanvas,
   PlayerPortraitCanvas,
@@ -118,6 +120,8 @@ interface LedgerDrawersProps {
 
 export function LedgerDrawers({ activeTab, slot, onClose }: LedgerDrawersProps) {
   const {
+    slots,
+    compendium,
     allocateStat,
     upgradeSkill,
     selectTitle,
@@ -127,6 +131,7 @@ export function LedgerDrawers({ activeTab, slot, onClose }: LedgerDrawersProps) 
     dropItem,
     updateSlot,
   } = useSlotManager();
+  const [folioSubTab, setFolioSubTab] = useState<'stats' | 'nasab'>('stats');
 
   const [hoveredItem, setHoveredItem] = useState<InventoryItem | null>(null);
   const [tooltipPos, setTooltipPos] = useState<{ x: number; y: number }>({
@@ -439,6 +444,16 @@ export function LedgerDrawers({ activeTab, slot, onClose }: LedgerDrawersProps) 
           </span>
         </div>
 
+        {item.heirloomFrom && (
+          <div className="mt-1.5 border border-[#A67C37] bg-[#1E1915] px-2 py-1 font-mono text-[10px] text-[#F7D046]">
+            [Heirloom — Gen. {item.heirloomFrom.generation}] · From{' '}
+            {item.heirloomFrom.ancestorName}
+            {item.heirloomFrom.dynastyName
+              ? ` (${item.heirloomFrom.dynastyName})`
+              : ''}
+          </div>
+        )}
+
         {statBadges.length > 0 && (
           <div className="mt-1.5 flex flex-wrap gap-1">
             {statBadges.map((b) => (
@@ -510,6 +525,32 @@ export function LedgerDrawers({ activeTab, slot, onClose }: LedgerDrawersProps) 
                   ? 'Pack & Anatomical Gear'
                   : 'Chronicle Journal'}
             </h2>
+            {activeTab === 'character' && (
+              <div className="ml-3 flex gap-1">
+                <button
+                  type="button"
+                  onClick={() => setFolioSubTab('stats')}
+                  className={`border px-2.5 py-0.5 font-display text-[10px] font-bold uppercase ${
+                    folioSubTab === 'stats'
+                      ? 'border-[#C99E4C] bg-[#8B2635] text-[#F4EFE6]'
+                      : 'border-[#7A5C29] bg-[#2A1D15] text-[#C8BFA8]'
+                  }`}
+                >
+                  Profile &amp; Skills
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFolioSubTab('nasab')}
+                  className={`border px-2.5 py-0.5 font-display text-[10px] font-bold uppercase ${
+                    folioSubTab === 'nasab'
+                      ? 'border-[#C99E4C] bg-[#8B2635] text-[#F4EFE6]'
+                      : 'border-[#7A5C29] bg-[#2A1D15] text-[#C8BFA8]'
+                  }`}
+                >
+                  Lineage
+                </button>
+              </div>
+            )}
           </div>
           <button
             type="button"
@@ -526,7 +567,14 @@ export function LedgerDrawers({ activeTab, slot, onClose }: LedgerDrawersProps) 
           {/* ========================================================== */}
           {/* [C] TWO-PAGE PARCHMENT FOLIO                               */}
           {/* ========================================================== */}
-          {activeTab === 'character' && (
+          {activeTab === 'character' && folioSubTab === 'nasab' && (
+            <LineageTreeView
+              slots={slots}
+              compendium={compendium}
+              focusCharacterId={character.characterId}
+            />
+          )}
+          {activeTab === 'character' && folioSubTab === 'stats' && (
             <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
               {/* LEFT FOLIO PAGE: Lineage, Titles & Hexagonal/Engraved Attributes */}
               <div className="space-y-4 border-b border-[#B8AC92] pb-4 md:border-r md:border-b-0 md:pr-6 md:pb-0">
@@ -743,6 +791,27 @@ export function LedgerDrawers({ activeTab, slot, onClose }: LedgerDrawersProps) 
                       {character.spouseName ? `♥ ${character.spouseName}` : 'Unwed'}
                     </strong>
                   </div>
+                  {(character.generation ?? 1) > 1 && (
+                    <div className="border border-[#A67C37] bg-[#A67C37]/15 px-2.5 py-1">
+                      Gen. {character.generation}
+                      {character.ancestorName ? ` · Heir of ${character.ancestorName}` : ''}
+                    </div>
+                  )}
+                </div>
+
+                {/* Deeds / Achievements Summary */}
+                <div className="border border-[#B8AC92] bg-[#EAE2D3]/65 px-3 py-2 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="font-display font-bold uppercase tracking-wider text-[#5C5346]">
+                      Completed Deeds
+                    </span>
+                    <span className="font-mono font-bold text-[#7A5C29]">
+                      {(character.unlockedAchievements ?? []).length}/{ACHIEVEMENTS.length}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-[10px] text-[#5C5346]">
+                    Unlocked deeds grant equipable Titles above. View all deeds in the Compendium.
+                  </p>
                 </div>
 
                 {/* Battle Pets / Familiars */}
@@ -1198,6 +1267,12 @@ export function LedgerDrawers({ activeTab, slot, onClose }: LedgerDrawersProps) 
                               onDoubleClick={handlePrimary}
                               onContextMenu={(e) => {
                                 e.preventDefault();
+                                if (item.heirloomFrom) {
+                                  const ok = window.confirm(
+                                    `Heirloom "${item.name}" [Heirloom — Gen. ${item.heirloomFrom.generation}] will be lost permanently if dropped. Are you sure?`
+                                  );
+                                  if (!ok) return;
+                                }
                                 void dropItem(item.id);
                               }}
                               onMouseEnter={(e) => {

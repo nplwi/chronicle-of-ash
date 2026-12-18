@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Award, BookOpen, CheckCircle2, Lock, Skull, Users, X } from 'lucide-react';
+import { Award, BookOpen, CheckCircle2, Lock, Skull, Trophy, Users, X } from 'lucide-react';
+import { ACHIEVEMENTS } from '../core/data/achievements';
 import { RACE_BY_ID, RACE_CATALOG } from '../core/data/races';
 import { formatGold } from '../core/engine/worldActions';
 import { drawMonsterSprite } from '../core/render/monsterSprites';
@@ -61,7 +62,7 @@ export function CompendiumModal({
   onClose,
   compendium,
 }: CompendiumModalProps) {
-  const [tab, setTab] = useState<'races' | 'bestiary' | 'hall_of_fame'>('races');
+  const [tab, setTab] = useState<'races' | 'bestiary' | 'hall_of_fame' | 'deeds'>('races');
   const [expandedBioId, setExpandedBioId] = useState<string | null>(null);
 
   if (!isOpen) return null;
@@ -71,6 +72,7 @@ export function CompendiumModal({
   const discoveredMonsters = compendium.discoveredMonsters ?? {};
   const discoveredMonstersCount = Object.keys(discoveredMonsters).length;
   const hallOfFame = compendium.hallOfFame ?? [];
+  const unlockedDeeds = new Set(compendium.unlockedAchievements ?? []);
 
   return (
     <div
@@ -140,6 +142,20 @@ export function CompendiumModal({
             </button>
             <button
               type="button"
+              onClick={() => setTab('deeds')}
+              className={`inline-flex items-center gap-1.5 border px-3 py-1.5 text-xs font-semibold ${
+                tab === 'deeds'
+                  ? 'border-[#8B2635] bg-[#8B2635] text-[#F4EFE6]'
+                  : 'border-[#C8BFA8] bg-[#F4EFE6] text-[#1E1B18]'
+              }`}
+            >
+              <Trophy className="h-3.5 w-3.5" />
+              <span>
+                Deeds ({unlockedDeeds.size}/{ACHIEVEMENTS.length})
+              </span>
+            </button>
+            <button
+              type="button"
               onClick={onClose}
               className="ml-2 border border-[#C8BFA8] bg-[#F4EFE6] p-1.5 text-[#1E1B18] transition-colors hover:bg-[#E2D8C5]"
               aria-label="Close Compendium"
@@ -151,7 +167,46 @@ export function CompendiumModal({
 
         {/* Entries */}
         <div className="max-h-[68vh] divide-y divide-[#C8BFA8] overflow-y-auto px-6 py-2">
-          {tab === 'hall_of_fame'
+          {tab === 'deeds'
+            ? ACHIEVEMENTS.map((deed) => {
+                const isDone = unlockedDeeds.has(deed.id);
+                return (
+                  <div
+                    key={deed.id}
+                    className={`flex items-start gap-3 py-3.5 ${
+                      isDone ? 'opacity-100' : 'opacity-65'
+                    }`}
+                  >
+                    <div className="mt-0.5 shrink-0">
+                      {isDone ? (
+                        <CheckCircle2 className="h-5 w-5 text-[#3A5A40]" />
+                      ) : (
+                        <Lock className="h-5 w-5 text-[#5C5346]" />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-display text-base font-semibold text-[#1E1B18]">
+                          {deed.name}
+                        </span>
+                        <span
+                          className={`border px-2 py-0.5 font-mono text-[10px] uppercase ${
+                            isDone
+                              ? 'border-[#A67C37] bg-[#A67C37]/15 text-[#7A5C29]'
+                              : 'border-[#C8BFA8] bg-[#EAE2D3] text-[#5C5346]'
+                          }`}
+                        >
+                          Title: {deed.titleReward}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs text-[#5C5346]">
+                        {deed.description}
+                      </p>
+                    </div>
+                  </div>
+                );
+              })
+            : tab === 'hall_of_fame'
             ? hallOfFame.length === 0
               ? (
                 <div className="my-4 border border-dashed border-[#B8AC92] bg-[#EAE2D3]/60 p-6 text-center text-sm italic text-[#5C5346]">

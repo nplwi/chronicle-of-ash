@@ -183,6 +183,14 @@ export function performMetamorphosis(
     character: {
       ...current.character,
       race: rule.raceId,
+      discoveredRaces: Array.from(
+        new Set([
+          'human',
+          current.character.race,
+          ...(current.character.discoveredRaces ?? []),
+          rule.raceId,
+        ])
+      ),
       vitals: {
         ...current.character.vitals,
         maxHp: nextMaxHp,

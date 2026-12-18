@@ -1,5 +1,9 @@
 import { del, get, set } from 'idb-keyval';
 import { create } from 'zustand';
+import {
+  applyAchievementUnlocks,
+  type AchievementDef,
+} from '../core/data/achievements';
 import type { ItemTemplate } from '../core/data/items';
 import type { LocationAction } from '../core/data/locations';
 import {
@@ -18,12 +22,19 @@ import {
   useInventoryItem,
   type WorldOutcomeInput,
 } from '../core/engine/worldActions';
-import { createInitialSaveSlot } from '../core/factories/createSaveSlot';
+import {
+  createInitialSaveSlot,
+  type LegacyLineageInput,
+} from '../core/factories/createSaveSlot';
 import type {
+  AchievementId,
+  ArchivedAncestorItem,
   CharacterGender,
   CompendiumData,
+  EnchantmentKind,
   EquipmentSlot,
   HallOfFameEntry,
+  HeirloomClaim,
   RaceId,
   SaveSlotData,
   SlotId,
@@ -32,6 +43,35 @@ import type {
 
 const SLOT_IDS: SlotId[] = [1, 2, 3];
 const COMPENDIUM_KEY = 'chronicle-of-ash:compendium';
+const TAB_ID = `tab-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+const SAVE_CHANNEL_NAME = 'chronicle-of-ash-save';
+const STORAGE_SYNC_KEY = 'chronicle-of-ash:tab-sync';
+
+let dbWriteQueue: Promise<void> = Promise.resolve();
+function enqueueDbWrite(task: () => Promise<void>): Promise<void> {
+  const next = dbWriteQueue.then(task, task);
+  dbWriteQueue = next.catch(() => undefined);
+  return next;
+}
+
+function broadcastSaveEvent(slotId?: SlotId) {
+  try {
+    if (typeof BroadcastChannel !== 'undefined') {
+      const ch = new BroadcastChannel(SAVE_CHANNEL_NAME);
+      ch.postMessage({ type: 'slot_saved', tabId: TAB_ID, slotId, ts: Date.now() });
+      ch.close();
+    } else if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(
+        STORAGE_SYNC_KEY,
+        JSON.stringify({ type: 'slot_saved', tabId: TAB_ID, slotId, ts: Date.now() })
+      );
+    }
+  } catch {
+    // Ignore storage/channel restrictions
+  }
+}
+
+let syncListenerBound = false;
 
 function slotStorageKey(slotId: SlotId): string {
   return `chronicle-of-ash:slot:${slotId}`;
@@ -55,18 +95,29 @@ export interface SlotManagerState {
   activeSlotId: SlotId | null;
   activeSlot: SaveSlotData | null;
   compendium: CompendiumData;
+  achievementToasts: AchievementDef[];
+  multiTabWarning: boolean;
 
   initialize: () => Promise<void>;
+  dismissAchievementToast: (id: AchievementId) => void;
+  dismissMultiTabWarning: () => void;
   createSlot: (
     slotId: SlotId,
     characterName: string,
     ironman?: boolean,
-    gender?: CharacterGender
+    gender?: CharacterGender,
+    legacy?: LegacyLineageInput | null
   ) => Promise<void>;
   loadSlot: (slotId: SlotId) => Promise<void>;
   saveActiveSlot: () => Promise<void>;
   saveAndReturnToSlots: () => Promise<void>;
   deleteSlot: (slotId: SlotId) => Promise<void>;
+  deleteLineageMember: (payload: {
+    nodeId: string;
+    hofId?: string;
+    slotId?: SlotId;
+    status: 'active' | 'retired' | 'fallen';
+  }) => Promise<void>;
   importSlot: (slotId: SlotId, rawJson: string) => Promise<void>;
   discoverRace: (raceId: RaceId, slotId: SlotId) => Promise<void>;
   performAction: (action: LocationAction) => Promise<void>;
@@ -89,25 +140,121 @@ export interface SlotManagerState {
     isBoss?: boolean;
   }) => Promise<void>;
   recordPlayerDefeat: () => Promise<void>;
-  retireActiveCharacter: () => Promise<void>;
+  retireActiveCharacter: (dynastyName?: string) => Promise<void>;
   updateSlot: (updater: (slot: SaveSlotData) => SaveSlotData) => Promise<void>;
+}
+
+function reconcileHeirloomClaims(
+  slots: Record<SlotId, SaveSlotData | null>,
+  compendium: CompendiumData
+): Record<string, HeirloomClaim> {
+  const nextClaims: Record<string, HeirloomClaim> = {};
+  for (const sid of SLOT_IDS) {
+    const s = slots[sid];
+    if (!s || s.isFallen || s.isRetired) continue;
+    const charId = s.character.characterId ?? `legacy-slot-${sid}`;
+    for (const item of s.inventory.items) {
+      if (!item.heirloomFrom) continue;
+      const claimKey = `${item.heirloomFrom.ancestorId}::${item.heirloomFrom.itemKey}`;
+      if (!nextClaims[claimKey]) {
+        nextClaims[claimKey] = {
+          claimedByCharacterId: charId,
+          claimedByName: s.character.name,
+          slotId: sid,
+        };
+      }
+    }
+  }
+  // Preserve any valid claim whose slot still exists and matches characterId
+  for (const [key, claim] of Object.entries(compendium.heirloomClaims ?? {})) {
+    if (nextClaims[key]) continue;
+    const s = slots[claim.slotId];
+    if (
+      s &&
+      !s.isFallen &&
+      !s.isRetired &&
+      (s.character.characterId === claim.claimedByCharacterId ||
+        s.character.name === claim.claimedByName)
+    ) {
+      nextClaims[key] = claim;
+    }
+  }
+  return nextClaims;
 }
 
 function buildHallOfFameEntry(
   slot: SaveSlotData,
-  status: 'retired' | 'fallen'
+  status: 'retired' | 'fallen',
+  dynastyNameOverride?: string
 ): HallOfFameEntry {
   const itemById = new Map(slot.inventory.items.map((i) => [i.id, i]));
   const equippedSummary: Partial<Record<EquipmentSlot, string | null>> = {};
+  const heirloomLoadout: {
+    slot: EquipmentSlot;
+    templateId: string;
+    name: string;
+    enchantment?: EnchantmentKind | null;
+  }[] = [];
+
   for (const [k, itemId] of Object.entries(slot.inventory.equipped)) {
-    equippedSummary[k as EquipmentSlot] = itemId
-      ? (itemById.get(itemId)?.name ?? null)
-      : null;
+    const item = itemId ? itemById.get(itemId) : undefined;
+    equippedSummary[k as EquipmentSlot] = item?.name ?? null;
+    if (
+      item &&
+      item.templateId !== 'tattered_cloth_outfit' &&
+      (item.category === 'weapon' ||
+        item.category === 'armor' ||
+        item.equipSlot === 'accessory' ||
+        item.equipSlot === 'offHand')
+    ) {
+      heirloomLoadout.push({
+        slot: k as EquipmentSlot,
+        templateId: item.templateId,
+        name: item.name,
+        enchantment: item.enchantment ?? null,
+      });
+    }
   }
+
+  const archivedItems: ArchivedAncestorItem[] = [];
+  slot.inventory.items.forEach((item, idx) => {
+    if (item.templateId === 'tattered_cloth_outfit') return;
+    if (
+      item.category === 'weapon' ||
+      item.category === 'armor' ||
+      item.category === 'tool' ||
+      item.equipSlot
+    ) {
+      archivedItems.push({
+        itemKey: `${idx}-${item.templateId}`,
+        templateId: item.templateId,
+        name: item.name,
+        category: item.category,
+        equipSlot: item.equipSlot,
+        enchantment: item.enchantment ?? null,
+      });
+    }
+  });
+
+  const resolvedDynasty =
+    dynastyNameOverride?.trim() || slot.character.dynastyName || null;
+
   return {
     id: `hof-${slot.slotId}-${Date.now()}`,
+    characterId:
+      slot.character.characterId ?? `hof-char-${slot.slotId}-${Date.now()}`,
+    parentId: slot.character.parentId ?? null,
+    dynastyName: resolvedDynasty,
     name: slot.character.name,
     race: slot.character.race,
+    originRace: slot.character.originRace ?? 'human',
+    lastRace: slot.character.race,
+    gender: slot.character.gender ?? 'male',
+    spouseName: slot.character.spouseName ?? null,
+    appearanceTint: {
+      capeColor: slot.character.capeColor,
+      hairColor: slot.character.hairColor,
+    },
     level: slot.character.level,
     gold: slot.inventory.gold,
     dayReached: slot.worldState.day,
@@ -118,10 +265,32 @@ function buildHallOfFameEntry(
     archivedAt: new Date().toISOString(),
     chronicles: [...slot.chronicles],
     equippedSummary,
+    generation: slot.character.generation ?? 1,
+    abyssConquered: Boolean(slot.character.abyssConquered),
+    heirloomLoadout,
+    archivedItems,
   };
 }
 
-export const useSlotManager = create<SlotManagerState>((setState, getState) => ({
+export const useSlotManager = create<SlotManagerState>((setState, getState) => {
+  const persistSlot = (slotId: SlotId) =>
+    enqueueDbWrite(async () => {
+      const latest = getState().slots[slotId];
+      if (latest) {
+        await set(slotStorageKey(slotId), latest);
+      } else {
+        await del(slotStorageKey(slotId));
+      }
+      broadcastSaveEvent(slotId);
+    });
+
+  const persistCompendium = () =>
+    enqueueDbWrite(async () => {
+      await set(COMPENDIUM_KEY, getState().compendium);
+      broadcastSaveEvent();
+    });
+
+  return {
   initialized: false,
   isLoading: false,
   error: null,
@@ -133,8 +302,43 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => (
   activeSlotId: null,
   activeSlot: null,
   compendium: DEFAULT_COMPENDIUM,
+  achievementToasts: [],
+  multiTabWarning: false,
+
+  dismissAchievementToast: (id) => {
+    setState((state) => ({
+      achievementToasts: state.achievementToasts.filter((t) => t.id !== id),
+    }));
+  },
+
+  dismissMultiTabWarning: () => {
+    setState({ multiTabWarning: false });
+  },
 
   initialize: async () => {
+    if (!syncListenerBound && typeof window !== 'undefined') {
+      syncListenerBound = true;
+      if (typeof BroadcastChannel !== 'undefined') {
+        const ch = new BroadcastChannel(SAVE_CHANNEL_NAME);
+        ch.addEventListener('message', (ev) => {
+          const data = ev.data as { tabId?: string } | null;
+          if (data?.tabId && data.tabId !== TAB_ID) {
+            setState({ multiTabWarning: true });
+          }
+        });
+      }
+      window.addEventListener('storage', (ev) => {
+        if (ev.key !== STORAGE_SYNC_KEY || !ev.newValue) return;
+        try {
+          const data = JSON.parse(ev.newValue) as { tabId?: string };
+          if (data?.tabId && data.tabId !== TAB_ID) {
+            setState({ multiTabWarning: true });
+          }
+        } catch {
+          // ignore malformed event
+        }
+      });
+    }
     if (getState().initialized || getState().isLoading) return;
     setState({ isLoading: true, error: null });
 
@@ -148,7 +352,7 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => (
 
       const compendium = storedCompendium ?? DEFAULT_COMPENDIUM;
       if (!storedCompendium) {
-        await set(COMPENDIUM_KEY, compendium);
+        await enqueueDbWrite(() => set(COMPENDIUM_KEY, compendium));
       }
 
       setState({
@@ -173,34 +377,48 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => (
     }
   },
 
-  createSlot: async (slotId, characterName, ironman = false, gender = 'male') => {
+  createSlot: async (slotId, characterName, ironman = false, gender = 'male', legacy = null) => {
     setState({ isLoading: true, error: null });
     try {
-      const newSlot = createInitialSaveSlot(slotId, characterName, ironman, gender);
-      await set(slotStorageKey(slotId), newSlot);
-
+      const newSlot = createInitialSaveSlot(
+        slotId,
+        characterName,
+        ironman,
+        gender,
+        legacy
+      );
       const currentCompendium = getState().compendium;
-      const existingHuman = currentCompendium.discoveredRaces.human;
-      const nextCompendium: CompendiumData =
-        existingHuman && existingHuman.firstSlotId !== null
-          ? currentCompendium
-          : {
-              ...currentCompendium,
-              discoveredRaces: {
+      const raceKey = newSlot.character.race;
+      const existingRace = currentCompendium.discoveredRaces[raceKey];
+      const nextClaims = { ...(currentCompendium.heirloomClaims ?? {}) };
+      if (legacy?.heirloomTemplateId && newSlot.character.characterId) {
+        const key = `${legacy.ancestor.id}::${
+          legacy.heirloomItemKey ?? legacy.heirloomTemplateId
+        }`;
+        if (!nextClaims[key]) {
+          nextClaims[key] = {
+            claimedByCharacterId: newSlot.character.characterId,
+            claimedByName: newSlot.character.name,
+            slotId,
+          };
+        }
+      }
+      const nextCompendium: CompendiumData = {
+        ...currentCompendium,
+        heirloomClaims: nextClaims,
+        discoveredRaces:
+          existingRace && existingRace.firstSlotId !== null
+            ? currentCompendium.discoveredRaces
+            : {
                 ...currentCompendium.discoveredRaces,
-                human: {
-                  raceId: 'human',
+                [raceKey]: {
+                  raceId: raceKey,
                   discoveredAt:
-                    existingHuman?.discoveredAt ?? new Date().toISOString(),
-                  firstSlotId: existingHuman?.firstSlotId ?? slotId,
+                    existingRace?.discoveredAt ?? new Date().toISOString(),
+                  firstSlotId: existingRace?.firstSlotId ?? slotId,
                 },
               },
-            };
-
-      if (nextCompendium !== currentCompendium) {
-        await set(COMPENDIUM_KEY, nextCompendium);
-      }
-
+      };
       setState((state) => ({
         isLoading: false,
         slots: {
@@ -211,6 +429,8 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => (
         activeSlot: newSlot,
         compendium: nextCompendium,
       }));
+      await persistSlot(slotId);
+      await persistCompendium();
     } catch (err) {
       setState({
         isLoading: false,
@@ -276,7 +496,6 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => (
       updatedAt: new Date().toISOString(),
     };
 
-    await set(slotStorageKey(updated.slotId), updated);
     setState((state) => ({
       activeSlot: updated,
       slots: {
@@ -284,6 +503,7 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => (
         [updated.slotId]: updated,
       },
     }));
+    await persistSlot(updated.slotId);
   },
 
   saveAndReturnToSlots: async () => {
@@ -307,17 +527,32 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => (
   deleteSlot: async (slotId) => {
     setState({ isLoading: true, error: null });
     try {
-      await del(slotStorageKey(slotId));
+      const targetSlot = getState().slots[slotId];
+      const targetCharId = targetSlot?.character.characterId;
+      const curCompendium = getState().compendium;
+      const nextClaims: Record<string, HeirloomClaim> = {};
+      for (const [k, claim] of Object.entries(curCompendium.heirloomClaims ?? {})) {
+        if (claim.slotId === slotId) continue;
+        if (targetCharId && claim.claimedByCharacterId === targetCharId) continue;
+        nextClaims[k] = claim;
+      }
+      const nextCompendium: CompendiumData = {
+        ...curCompendium,
+        heirloomClaims: nextClaims,
+      };
       setState((state) => ({
         isLoading: false,
         slots: {
           ...state.slots,
           [slotId]: null,
         },
+        compendium: nextCompendium,
         activeSlotId:
           state.activeSlotId === slotId ? null : state.activeSlotId,
         activeSlot: state.activeSlotId === slotId ? null : state.activeSlot,
       }));
+      await persistSlot(slotId);
+      await persistCompendium();
     } catch (err) {
       setState({
         isLoading: false,
@@ -325,6 +560,96 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => (
           err instanceof Error ? err.message : 'Failed to burn world ledger.',
       });
     }
+  },
+
+  deleteLineageMember: async ({ nodeId, hofId, slotId, status }) => {
+    const { slots, compendium, activeSlotId } = getState();
+    const nextSlots: Record<SlotId, SaveSlotData | null> = { ...slots };
+    let grandParentId: string | null = null;
+
+    if (status === 'active' && slotId) {
+      const targetSlot = nextSlots[slotId];
+      grandParentId = targetSlot?.character.parentId ?? null;
+      nextSlots[slotId] = null;
+    } else {
+      const targetHof = (compendium.hallOfFame ?? []).find(
+        (h) => (hofId && h.id === hofId) || h.characterId === nodeId
+      );
+      grandParentId = targetHof?.parentId ?? null;
+    }
+
+    const matchesDeleted = (pid?: string | null) =>
+      Boolean(pid && (pid === nodeId || (hofId && pid === hofId)));
+
+    // Re-parent or unlink descendants in Hall of Fame
+    const nextHallOfFame = (compendium.hallOfFame ?? [])
+      .filter((h) => !(hofId ? h.id === hofId : h.characterId === nodeId))
+      .map((h) =>
+        matchesDeleted(h.parentId)
+          ? {
+              ...h,
+              parentId: grandParentId,
+              unrecordedAncestor: !grandParentId ? true : h.unrecordedAncestor,
+            }
+          : h
+      );
+
+    // Re-parent or unlink descendants in Active Slots
+    for (const sid of SLOT_IDS) {
+      const s = nextSlots[sid];
+      if (!s) continue;
+      if (matchesDeleted(s.character.parentId)) {
+        nextSlots[sid] = {
+          ...s,
+          character: {
+            ...s.character,
+            parentId: grandParentId,
+            unrecordedAncestor: !grandParentId
+              ? true
+              : s.character.unrecordedAncestor,
+          },
+        };
+      }
+    }
+
+    // Release claims held by this character AND claims referencing this ancestor
+    const nextClaims: Record<string, HeirloomClaim> = {};
+    for (const [k, claim] of Object.entries(compendium.heirloomClaims ?? {})) {
+      if (slotId && claim.slotId === slotId) continue;
+      if (claim.claimedByCharacterId === nodeId) continue;
+      const ancKey = k.split('::')[0];
+      if (ancKey === nodeId || (hofId && ancKey === hofId)) continue;
+      nextClaims[k] = claim;
+    }
+
+    const nextCompendium: CompendiumData = {
+      ...compendium,
+      hallOfFame: nextHallOfFame,
+      heirloomClaims: nextClaims,
+    };
+
+    setState((state) => ({
+      slots: nextSlots,
+      compendium: nextCompendium,
+      activeSlotId:
+        status === 'active' && slotId && activeSlotId === slotId
+          ? null
+          : state.activeSlotId,
+      activeSlot:
+        status === 'active' && slotId && activeSlotId === slotId
+          ? null
+          : nextSlots[state.activeSlotId as SlotId] ?? state.activeSlot,
+    }));
+
+    if (status === 'active' && slotId) {
+      await persistSlot(slotId);
+    }
+    for (const sid of SLOT_IDS) {
+      if (nextSlots[sid] && nextSlots[sid] !== slots[sid]) {
+        await persistSlot(sid);
+      }
+    }
+    await persistCompendium();
   },
 
   importSlot: async (slotId, rawJson) => {
@@ -353,20 +678,31 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => (
         },
         character: {
           ...parsed.character,
+          characterId:
+            parsed.character.characterId ??
+            `char-imp-${slotId}-${Date.now()}`,
           hotbar: itemHotbar,
           skillHotbar,
           activeBuffs: parsed.character.activeBuffs ?? [],
         },
       };
-      await set(slotStorageKey(slotId), normalized);
       await getState().discoverRace(normalized.character.race, slotId);
-      setState((state) => ({
+      const nextSlots = {
+        ...getState().slots,
+        [slotId]: normalized,
+      };
+      const curComp = getState().compendium;
+      const reconciledCompendium: CompendiumData = {
+        ...curComp,
+        heirloomClaims: reconcileHeirloomClaims(nextSlots, curComp),
+      };
+      setState({
         isLoading: false,
-        slots: {
-          ...state.slots,
-          [slotId]: normalized,
-        },
-      }));
+        slots: nextSlots,
+        compendium: reconciledCompendium,
+      });
+      await persistSlot(slotId);
+      await persistCompendium();
     } catch (err) {
       setState({
         isLoading: false,
@@ -392,16 +728,30 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => (
       },
     };
 
-    await set(COMPENDIUM_KEY, nextCompendium);
     setState({ compendium: nextCompendium });
+    await persistCompendium();
   },
 
   performAction: async (action) => {
-    const { activeSlot } = getState();
+    const { activeSlot, compendium } = getState();
     if (!activeSlot) return;
 
-    const updated = applyLocationAction(activeSlot, action);
-    await set(slotStorageKey(updated.slotId), updated);
+    const { slot: updated, newlyUnlocked } = applyAchievementUnlocks(
+      applyLocationAction(activeSlot, action),
+      compendium
+    );
+    let nextCompendium = compendium;
+    if (newlyUnlocked.length > 0) {
+      nextCompendium = {
+        ...compendium,
+        unlockedAchievements: Array.from(
+          new Set([
+            ...(compendium.unlockedAchievements ?? []),
+            ...newlyUnlocked.map((a) => a.id),
+          ])
+        ),
+      };
+    }
 
     setState((state) => ({
       activeSlot: updated,
@@ -409,107 +759,140 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => (
         ...state.slots,
         [updated.slotId]: updated,
       },
+      compendium: nextCompendium,
+      achievementToasts:
+        newlyUnlocked.length > 0
+          ? [...state.achievementToasts, ...newlyUnlocked]
+          : state.achievementToasts,
     }));
+
+    await persistSlot(updated.slotId);
+    if (newlyUnlocked.length > 0) {
+      await persistCompendium();
+    }
   },
 
   applyOutcome: async (input) => {
-    const { activeSlot } = getState();
+    const { activeSlot, compendium } = getState();
     if (!activeSlot) return;
 
-    const updated = applyWorldOutcome(activeSlot, input);
-    await set(slotStorageKey(updated.slotId), updated);
+    const { slot: updated, newlyUnlocked } = applyAchievementUnlocks(
+      applyWorldOutcome(activeSlot, input),
+      compendium
+    );
+    let nextCompendium = compendium;
+    if (newlyUnlocked.length > 0) {
+      nextCompendium = {
+        ...compendium,
+        unlockedAchievements: Array.from(
+          new Set([
+            ...(compendium.unlockedAchievements ?? []),
+            ...newlyUnlocked.map((a) => a.id),
+          ])
+        ),
+      };
+    }
     setState((state) => ({
       activeSlot: updated,
       slots: { ...state.slots, [updated.slotId]: updated },
+      compendium: nextCompendium,
+      achievementToasts:
+        newlyUnlocked.length > 0
+          ? [...state.achievementToasts, ...newlyUnlocked]
+          : state.achievementToasts,
     }));
+    await persistSlot(updated.slotId);
+    if (newlyUnlocked.length > 0) {
+      await persistCompendium();
+    }
   },
 
   allocateStat: async (statKey) => {
     const { activeSlot } = getState();
     if (!activeSlot) return;
     const updated = allocateStatPoint(activeSlot, statKey);
-    await set(slotStorageKey(updated.slotId), updated);
     setState((state) => ({
       activeSlot: updated,
       slots: { ...state.slots, [updated.slotId]: updated },
     }));
+    await persistSlot(updated.slotId);
   },
 
   selectTitle: async (title) => {
     const { activeSlot } = getState();
     if (!activeSlot) return;
     const updated = setActiveTitle(activeSlot, title);
-    await set(slotStorageKey(updated.slotId), updated);
     setState((state) => ({
       activeSlot: updated,
       slots: { ...state.slots, [updated.slotId]: updated },
     }));
+    await persistSlot(updated.slotId);
   },
 
   equipItem: async (itemId) => {
     const { activeSlot } = getState();
     if (!activeSlot) return;
     const updated = equipInventoryItem(activeSlot, itemId);
-    await set(slotStorageKey(updated.slotId), updated);
     setState((state) => ({
       activeSlot: updated,
       slots: { ...state.slots, [updated.slotId]: updated },
     }));
+    await persistSlot(updated.slotId);
   },
 
   unequipItemSlot: async (equipSlot) => {
     const { activeSlot } = getState();
     if (!activeSlot) return;
     const updated = unequipSlot(activeSlot, equipSlot);
-    await set(slotStorageKey(updated.slotId), updated);
     setState((state) => ({
       activeSlot: updated,
       slots: { ...state.slots, [updated.slotId]: updated },
     }));
+    await persistSlot(updated.slotId);
   },
 
   useItem: async (itemId) => {
     const { activeSlot } = getState();
     if (!activeSlot) return;
     const updated = useInventoryItem(activeSlot, itemId);
-    await set(slotStorageKey(updated.slotId), updated);
     setState((state) => ({
       activeSlot: updated,
       slots: { ...state.slots, [updated.slotId]: updated },
     }));
+    await persistSlot(updated.slotId);
   },
 
   dropItem: async (itemId) => {
     const { activeSlot } = getState();
     if (!activeSlot) return;
     const updated = dropInventoryItem(activeSlot, itemId);
-    await set(slotStorageKey(updated.slotId), updated);
     setState((state) => ({
       activeSlot: updated,
       slots: { ...state.slots, [updated.slotId]: updated },
     }));
+    await persistSlot(updated.slotId);
   },
 
   sellItem: async (itemId, quantity = 1) => {
     const { activeSlot } = getState();
     if (!activeSlot) return;
     const updated = sellInventoryItem(activeSlot, itemId, quantity);
-    await set(slotStorageKey(updated.slotId), updated);
     setState((state) => ({
       activeSlot: updated,
       slots: { ...state.slots, [updated.slotId]: updated },
     }));
+    await persistSlot(updated.slotId);
   },
 
   upgradeSkill: async (skillId) => {
     const { activeSlot } = getState();
     if (!activeSlot) return;
     const updated = upgradeSkillPoint(activeSlot, skillId);
-    await set(slotStorageKey(updated.slotId), updated);
     setState((state) => ({
       activeSlot: updated,
       slots: { ...state.slots, [updated.slotId]: updated },
     }));
+    await persistSlot(updated.slotId);
   },
 
   changeZone: async (locationId, zoneName) => {
@@ -534,43 +917,74 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => (
         ...activeSlot.chronicles,
       ].slice(0, 100),
     };
-    await set(slotStorageKey(updated.slotId), updated);
     setState((state) => ({
       activeSlot: updated,
       slots: { ...state.slots, [updated.slotId]: updated },
     }));
+    await persistSlot(updated.slotId);
   },
 
   recordCombatVictory: async (payload) => {
     const { activeSlot, compendium } = getState();
     if (!activeSlot) return;
-    const updated = applyCombatVictory(activeSlot, payload);
-    await set(slotStorageKey(updated.slotId), updated);
+    let nextSlot = applyCombatVictory(activeSlot, payload);
+    if (payload.archetypeId === 'sanctum_overlord') {
+      nextSlot = {
+        ...nextSlot,
+        character: { ...nextSlot.character, abyssConquered: true },
+      };
+    }
+    const { slot: updated, newlyUnlocked } = applyAchievementUnlocks(
+      nextSlot,
+      compendium
+    );
 
     let nextCompendium = compendium;
-    if (payload.archetypeId) {
+    if (payload.archetypeId || newlyUnlocked.length > 0) {
       const prevMap = compendium.discoveredMonsters ?? {};
-      const existing = prevMap[payload.archetypeId];
+      const existing = payload.archetypeId ? prevMap[payload.archetypeId] : undefined;
       nextCompendium = {
         ...compendium,
-        discoveredMonsters: {
-          ...prevMap,
-          [payload.archetypeId]: {
-            archetypeId: payload.archetypeId,
-            kills: (existing?.kills ?? 0) + 1,
-            firstDiscoveredAt:
-              existing?.firstDiscoveredAt ?? new Date().toISOString(),
-          },
-        },
+        ...(payload.archetypeId
+          ? {
+              discoveredMonsters: {
+                ...prevMap,
+                [payload.archetypeId]: {
+                  archetypeId: payload.archetypeId,
+                  kills: (existing?.kills ?? 0) + 1,
+                  firstDiscoveredAt:
+                    existing?.firstDiscoveredAt ?? new Date().toISOString(),
+                },
+              },
+            }
+          : {}),
+        ...(newlyUnlocked.length > 0
+          ? {
+              unlockedAchievements: Array.from(
+                new Set([
+                  ...(compendium.unlockedAchievements ?? []),
+                  ...newlyUnlocked.map((a) => a.id),
+                ])
+              ),
+            }
+          : {}),
       };
-      await set(COMPENDIUM_KEY, nextCompendium);
     }
 
     setState((state) => ({
       activeSlot: updated,
       slots: { ...state.slots, [updated.slotId]: updated },
       compendium: nextCompendium,
+      achievementToasts:
+        newlyUnlocked.length > 0
+          ? [...state.achievementToasts, ...newlyUnlocked]
+          : state.achievementToasts,
     }));
+
+    await persistSlot(updated.slotId);
+    if (payload.archetypeId || newlyUnlocked.length > 0) {
+      await persistCompendium();
+    }
   },
 
   recordPlayerDefeat: async () => {
@@ -601,28 +1015,26 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => (
         ...compendium,
         hallOfFame: [hofEntry, ...(compendium.hallOfFame ?? [])],
       };
-      await Promise.all([
-        set(slotStorageKey(sealedSlot.slotId), sealedSlot),
-        set(COMPENDIUM_KEY, nextCompendium),
-      ]);
       setState((state) => ({
         activeSlot: null,
         activeSlotId: null,
         slots: { ...state.slots, [sealedSlot.slotId]: sealedSlot },
         compendium: nextCompendium,
       }));
+      await persistSlot(sealedSlot.slotId);
+      await persistCompendium();
       return;
     }
 
     const updated = applyPlayerDefeat(activeSlot);
-    await set(slotStorageKey(updated.slotId), updated);
     setState((state) => ({
       activeSlot: updated,
       slots: { ...state.slots, [updated.slotId]: updated },
     }));
+    await persistSlot(updated.slotId);
   },
 
-  retireActiveCharacter: async () => {
+  retireActiveCharacter: async (dynastyName) => {
     const { activeSlot, compendium } = getState();
     if (!activeSlot || activeSlot.character.level < 15) return;
 
@@ -632,7 +1044,7 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => (
       hour: activeSlot.worldState.hour,
       locationId: activeSlot.worldState.currentLocationId,
       category: 'milestone' as const,
-      text: `${activeSlot.character.name} retired from the road on Day ${activeSlot.worldState.day} and was enshrined in the Hall of Fame.`,
+      text: `${activeSlot.character.name} retired from the road on Day ${activeSlot.worldState.day} and was enshrined in the Vault of Legends.`,
     };
     const retiredSlot: SaveSlotData = {
       ...activeSlot,
@@ -640,33 +1052,67 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => (
       updatedAt: new Date().toISOString(),
       chronicles: [retireEntry, ...activeSlot.chronicles].slice(0, 100),
     };
-    const hofEntry = buildHallOfFameEntry(retiredSlot, 'retired');
+    const hofEntry = buildHallOfFameEntry(retiredSlot, 'retired', dynastyName);
+    const nextClaims: Record<string, HeirloomClaim> = {};
+    for (const [k, claim] of Object.entries(compendium.heirloomClaims ?? {})) {
+      if (claim.slotId === activeSlot.slotId) continue;
+      if (
+        activeSlot.character.characterId &&
+        claim.claimedByCharacterId === activeSlot.character.characterId
+      ) {
+        continue;
+      }
+      nextClaims[k] = claim;
+    }
     const nextCompendium: CompendiumData = {
       ...compendium,
       hallOfFame: [hofEntry, ...(compendium.hallOfFame ?? [])],
+      heirloomClaims: nextClaims,
     };
-    await Promise.all([
-      set(slotStorageKey(retiredSlot.slotId), retiredSlot),
-      set(COMPENDIUM_KEY, nextCompendium),
-    ]);
     setState((state) => ({
       activeSlot: null,
       activeSlotId: null,
-      slots: { ...state.slots, [retiredSlot.slotId]: retiredSlot },
+      slots: { ...state.slots, [activeSlot.slotId]: null },
       compendium: nextCompendium,
     }));
+    await persistSlot(activeSlot.slotId);
+    await persistCompendium();
   },
 
   updateSlot: async (updater) => {
-    const { activeSlot } = getState();
+    const { activeSlot, compendium } = getState();
     if (!activeSlot) return;
-    const updated = updater(activeSlot);
-    await set(slotStorageKey(updated.slotId), updated);
+    const { slot: updated, newlyUnlocked } = applyAchievementUnlocks(
+      updater(activeSlot),
+      compendium
+    );
+    let nextCompendium = compendium;
+    if (newlyUnlocked.length > 0) {
+      nextCompendium = {
+        ...compendium,
+        unlockedAchievements: Array.from(
+          new Set([
+            ...(compendium.unlockedAchievements ?? []),
+            ...newlyUnlocked.map((a) => a.id),
+          ])
+        ),
+      };
+    }
     setState((state) => ({
       activeSlot: updated,
       slots: { ...state.slots, [updated.slotId]: updated },
+      compendium: nextCompendium,
+      achievementToasts:
+        newlyUnlocked.length > 0
+          ? [...state.achievementToasts, ...newlyUnlocked]
+          : state.achievementToasts,
     }));
+    await persistSlot(updated.slotId);
+    if (newlyUnlocked.length > 0) {
+      await persistCompendium();
+    }
   },
-}));
+};
+});
 
 export { SLOT_IDS };

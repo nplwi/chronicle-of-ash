@@ -174,6 +174,7 @@ interface GameWorldCanvasProps {
   estateReturnZone?: { zoneId: string; tx: number; ty: number } | null;
   estateOwned?: boolean;
   playerName?: string;
+  activeTitle?: string | null;
   activeArena?: { tier: ArenaTier; wave: number; totalWaves: number } | null;
   onArenaWaveClear?: () => void;
   onAssaultTownNpc?: (npcName: string) => void;
@@ -516,6 +517,7 @@ export function GameWorldCanvas({
   estateReturnZone,
   estateOwned,
   playerName,
+  activeTitle,
   activeArena,
   onArenaWaveClear,
   onAssaultTownNpc,
@@ -605,6 +607,7 @@ export function GameWorldCanvas({
     keys: new Set<string>(),
     lastNearbyId: null as string | null,
     arenaWaveCleared: false,
+    wasInArena: false,
     pendingSpawn: null as { tx: number; ty: number } | null,
   });
 
@@ -643,6 +646,7 @@ export function GameWorldCanvas({
     estateReturnZone,
     estateOwned,
     playerName,
+    activeTitle,
     activeArena,
     onArenaWaveClear,
     onAssaultTownNpc,
@@ -696,6 +700,7 @@ export function GameWorldCanvas({
     estateReturnZone,
     estateOwned,
     playerName,
+    activeTitle,
     activeArena,
     onArenaWaveClear,
     onAssaultTownNpc,
@@ -789,6 +794,20 @@ export function GameWorldCanvas({
     if (!activeArena) {
       if (st.zoneId === 'grog_krag') {
         st.monsters = [];
+        if (st.wasInArena) {
+          st.wasInArena = false;
+          const curZone = resolveActiveZone(
+            st.zoneId,
+            propsRef.current.dungeonState
+          ).zone;
+          const safeOut = findNearestWalkableTile(
+            curZone,
+            31.5 * TILE_SIZE,
+            17.0 * TILE_SIZE
+          );
+          st.x = safeOut.x;
+          st.y = safeOut.y;
+        }
       }
       st.arenaWaveCleared = false;
       return;
@@ -796,9 +815,10 @@ export function GameWorldCanvas({
     if (st.zoneId !== 'grog_krag') return;
 
     st.arenaWaveCleared = false;
+    st.wasInArena = true;
     if (activeArena.wave === 1) {
       st.x = 31.5 * TILE_SIZE;
-      st.y = 25.5 * TILE_SIZE;
+      st.y = 24.5 * TILE_SIZE;
     }
 
     const waveDefs: Record<ArenaTier, string[][]> = {
@@ -2661,6 +2681,17 @@ export function GameWorldCanvas({
               },
               now
             );
+            if (p.activeTitle) {
+              ctx.save();
+              ctx.font = 'bold 8px monospace';
+              ctx.textAlign = 'center';
+              ctx.fillStyle = 'rgba(20, 15, 12, 0.72)';
+              const tw = ctx.measureText(p.activeTitle).width + 8;
+              ctx.fillRect(st.x - tw / 2, st.y - st.z - 37, tw, 10);
+              ctx.fillStyle = '#F7D046';
+              ctx.fillText(p.activeTitle, st.x, st.y - st.z - 29);
+              ctx.restore();
+            }
           }
         }
 
@@ -2673,6 +2704,20 @@ export function GameWorldCanvas({
           ctx.beginPath();
           ctx.arc(loot.x, loot.y, 3.2, 0, Math.PI * 2);
           ctx.fill();
+        }
+
+        if (st.zoneId === 'grog_krag' && p.activeArena) {
+          const gateX = 30 * TILE_SIZE;
+          const gateY = 18 * TILE_SIZE;
+          const gateW = 3 * TILE_SIZE;
+          ctx.fillStyle = 'rgba(30, 25, 21, 0.72)';
+          ctx.fillRect(gateX, gateY + 6, gateW, 20);
+          ctx.fillStyle = '#8C8479';
+          for (let bx = gateX + 6; bx < gateX + gateW - 4; bx += 10) {
+            ctx.fillRect(bx, gateY + 2, 3, 26);
+          }
+          ctx.fillStyle = '#A67C37';
+          ctx.fillRect(gateX, gateY + 12, gateW, 3);
         }
 
         for (const proj of st.projectiles) {

@@ -20,6 +20,8 @@ interface PlayerPortraitCanvasProps {
   bodyArmorTier: BodyArmorTier;
   hasShield: boolean;
   weaponEnchantment: EnchantmentKind | null;
+  capeColor?: string;
+  hairColor?: string;
   size?: number;
   scale?: number;
 }
@@ -30,6 +32,8 @@ export function PlayerPortraitCanvas({
   bodyArmorTier,
   hasShield,
   weaponEnchantment,
+  capeColor,
+  hairColor,
   size = 56,
   scale = 1.6,
 }: PlayerPortraitCanvasProps) {
@@ -58,6 +62,8 @@ export function PlayerPortraitCanvas({
         bodyArmorTier,
         hasShield,
         weaponEnchantment,
+        capeColor,
+        hairColor,
       },
       0
     );
@@ -68,6 +74,8 @@ export function PlayerPortraitCanvas({
     bodyArmorTier,
     hasShield,
     weaponEnchantment,
+    capeColor,
+    hairColor,
     size,
     scale,
   ]);

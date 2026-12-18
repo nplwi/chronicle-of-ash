@@ -65,6 +65,16 @@ export interface TrainingQuestProgress {
   completed: boolean;
 }
 
+export type AchievementId =
+  | 'master_of_all_blood'
+  | 'shadow_outlaw'
+  | 'royal_architect'
+  | 'merchant_prince'
+  | 'pit_legend'
+  | 'abyss_conqueror'
+  | 'lore_seeker'
+  | 'soulbound';
+
 export interface CharacterState {
   name: string;
   race: RaceId;
@@ -92,6 +102,18 @@ export interface CharacterState {
   spouseName?: string | null;
   spouseRole?: CompanionRole | null;
   monsterKills?: number;
+  unlockedAchievements?: AchievementId[];
+  discoveredRaces?: RaceId[];
+  jailEscapeCount?: number;
+  pitChampionCleared?: boolean;
+  abyssConquered?: boolean;
+  generation?: number;
+  ancestorName?: string | null;
+  characterId?: string;
+  parentId?: string | null;
+  unrecordedAncestor?: boolean;
+  dynastyName?: string | null;
+  originRace?: RaceId;
   hotbar?: (string | null)[];
   skillHotbar?: (string | null)[];
   activeBuffs?: ActiveBuff[];
@@ -171,6 +193,13 @@ export interface InventoryItem {
   bonusMp?: number;
   bonusMaxWeight?: number;
   bonusStats?: Partial<Record<StatKey, number>>;
+  heirloomFrom?: {
+    ancestorId: string;
+    ancestorName: string;
+    generation: number;
+    dynastyName?: string | null;
+    itemKey: string;
+  } | null;
   bonusSpeedPct?: number;
   bonusCritPct?: number;
   bonusMagicDmg?: number;
@@ -271,6 +300,7 @@ export interface PropertyState {
   stallOwned: boolean;
   stallListings: StallListing[];
   estateOwned?: boolean;
+  ownedEstateZones?: string[];
   estateUpgrades?: Partial<Record<EstateUpgradeId, boolean>>;
   estateReturnZone?: { zoneId: string; tx: number; ty: number } | null;
   loadouts?: {
@@ -352,10 +382,34 @@ export interface DiscoveredMonsterRecord {
   firstDiscoveredAt: string;
 }
 
+export interface ArchivedAncestorItem {
+  itemKey: string;
+  templateId: string;
+  name: string;
+  category: ItemCategory;
+  equipSlot?: EquipmentSlot;
+  enchantment?: EnchantmentKind | null;
+}
+
+export interface HeirloomClaim {
+  claimedByCharacterId: string;
+  claimedByName: string;
+  slotId: SlotId;
+}
+
 export interface HallOfFameEntry {
   id: string;
+  characterId?: string;
+  parentId?: string | null;
+  unrecordedAncestor?: boolean;
+  dynastyName?: string | null;
   name: string;
   race: RaceId;
+  originRace?: RaceId;
+  lastRace?: RaceId;
+  gender?: CharacterGender;
+  spouseName?: string | null;
+  appearanceTint?: { capeColor?: string; hairColor?: string };
   level: number;
   gold: number;
   dayReached: number;
@@ -366,10 +420,21 @@ export interface HallOfFameEntry {
   archivedAt: string;
   chronicles: ChronicleEntry[];
   equippedSummary: Partial<Record<EquipmentSlot, string | null>>;
+  generation?: number;
+  abyssConquered?: boolean;
+  heirloomLoadout?: {
+    slot: EquipmentSlot;
+    templateId: string;
+    name: string;
+    enchantment?: EnchantmentKind | null;
+  }[];
+  archivedItems?: ArchivedAncestorItem[];
 }
 
 export interface CompendiumData {
   discoveredRaces: Partial<Record<RaceId, DiscoveredRaceRecord>>;
   discoveredMonsters?: Record<string, DiscoveredMonsterRecord>;
   hallOfFame?: HallOfFameEntry[];
+  unlockedAchievements?: AchievementId[];
+  heirloomClaims?: Record<string, HeirloomClaim>;
 }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { sfxEngine } from '../../core/audio/sfxEngine';
 import { RACIAL_QUEST_BY_NPC_ID } from '../../core/data/quests';
 import { SKILL_BY_ID } from '../../core/data/skills';
@@ -175,6 +175,7 @@ interface GameWorldCanvasProps {
   estateOwned?: boolean;
   playerName?: string;
   activeTitle?: string | null;
+  virtualMoveRef?: MutableRefObject<{ x: number; y: number }>;
   activeArena?: { tier: ArenaTier; wave: number; totalWaves: number } | null;
   onArenaWaveClear?: () => void;
   onAssaultTownNpc?: (npcName: string) => void;
@@ -518,6 +519,7 @@ export function GameWorldCanvas({
   estateOwned,
   playerName,
   activeTitle,
+  virtualMoveRef,
   activeArena,
   onArenaWaveClear,
   onAssaultTownNpc,
@@ -647,6 +649,7 @@ export function GameWorldCanvas({
     estateOwned,
     playerName,
     activeTitle,
+    virtualMoveRef,
     activeArena,
     onArenaWaveClear,
     onAssaultTownNpc,
@@ -701,6 +704,7 @@ export function GameWorldCanvas({
     estateOwned,
     playerName,
     activeTitle,
+    virtualMoveRef,
     activeArena,
     onArenaWaveClear,
     onAssaultTownNpc,
@@ -1551,6 +1555,12 @@ export function GameWorldCanvas({
       if (st.keys.has('s') || st.keys.has('arrowdown')) vy += 1;
       if (st.keys.has('a') || st.keys.has('arrowleft')) vx -= 1;
       if (st.keys.has('d') || st.keys.has('arrowright')) vx += 1;
+
+      const vm = p.virtualMoveRef?.current;
+      if (vm && (Math.abs(vm.x) > 0.12 || Math.abs(vm.y) > 0.12)) {
+        vx += vm.x;
+        vy += vm.y;
+      }
 
       if (vx !== 0 || vy !== 0) {
         const len = Math.hypot(vx, vy);

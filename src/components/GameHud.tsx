@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Cloud,
@@ -54,6 +54,7 @@ import type { WorldEntity } from '../core/world/ashfordMap';
 import type { MonsterArchetype } from '../core/world/monsters';
 import { useSlotManager } from '../store/useSlotManager';
 import { LedgerDrawers, type DrawerTab } from './hud/LedgerDrawers';
+import { MobileTouchControls } from './hud/MobileTouchControls';
 import { ModalErrorBoundary } from './hud/ModalErrorBoundary';
 import { resolveNpcProfile } from '../core/render/npcVisualProfiles';
 import {
@@ -162,6 +163,15 @@ export function GameHud({ slot }: GameHudProps) {
   const [bgmMuted, setBgmMuted] = useState(() => bgmEngine.isMuted());
   const [profileMinimized, setProfileMinimized] = useState(false);
   const [showControls, setShowControls] = useState(false);
+  const [showTouchPad, setShowTouchPad] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return (
+      window.matchMedia?.('(pointer: coarse)')?.matches ||
+      navigator.maxTouchPoints > 0 ||
+      window.innerWidth < 768
+    );
+  });
+  const virtualMoveRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const [eventDismissedId, setEventDismissedId] = useState<string | null>(null);
   const [eventCollapsed, setEventCollapsed] = useState(false);
   const [skillCooldowns, setSkillCooldowns] = useState<Record<string, number>>({});
@@ -527,6 +537,7 @@ export function GameHud({ slot }: GameHudProps) {
         estateOwned={Boolean(slot.property?.estateOwned || slot.property?.chestUnlocked)}
         playerName={character.name}
         activeTitle={character.activeTitle}
+        virtualMoveRef={virtualMoveRef}
         activeArena={activeArena}
         onArenaWaveClear={() => {
           if (!activeArena) return;
@@ -989,6 +1000,16 @@ export function GameHud({ slot }: GameHudProps) {
         <div className="flex flex-wrap items-center justify-end gap-1">
           <button
             type="button"
+            onClick={() => setShowTouchPad((prev) => !prev)}
+            title="Toggle On-Screen Touch Controls"
+            className={`keycap-iron inline-flex items-center gap-1 px-2 py-1 font-mono text-[10px] font-semibold ${
+              showTouchPad ? 'border-[#C99E4C] text-[#C99E4C]' : 'text-[#C8BFA8]'
+            }`}
+          >
+            <span>[PAD]</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setDrawerTab('character')}
             className={`keycap-iron relative inline-flex items-center gap-1 px-2 py-1 font-display text-[10px] font-semibold ${
               drawerTab === 'character'
@@ -1403,6 +1424,20 @@ export function GameHud({ slot }: GameHudProps) {
           onClose={() => setFishingEntity(null)}
         />
       )}
+
+      {showTouchPad &&
+        !activeEntity &&
+        !fishingEntity &&
+        !drawerTab &&
+        !mapOpen &&
+        !metamorphosisCutscene && (
+          <MobileTouchControls
+            virtualMoveRef={virtualMoveRef}
+            hasNearbyInteractable={Boolean(nearbyEntity)}
+            skillHotbar={skillHotbar}
+            skillCooldowns={skillCooldowns}
+          />
+        )}
 
       {multiTabWarning && (
         <div className="pointer-events-none fixed bottom-24 left-1/2 z-50 -translate-x-1/2">

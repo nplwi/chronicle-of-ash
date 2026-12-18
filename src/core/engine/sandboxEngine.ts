@@ -1,4 +1,5 @@
 import type {
+  ArenaTier,
   BountyContract,
   ChronicleEntry,
   CompanionRole,
@@ -6,12 +7,14 @@ import type {
   CompanionState,
   EquipmentSlot,
   EstateUpgradeId,
+  GuildRank,
   InventoryItem,
   PropertyState,
   SaveSlotData,
   WorldEventKind,
   WorldEventState,
 } from '../types/saveSlot';
+import { ITEM_TEMPLATES } from '../data/items';
 import { hasHomelandBlessing } from '../data/races';
 import { applyWorldOutcome, getInventoryWeight, mergeInventoryItem } from './worldActions';
 
@@ -879,4 +882,244 @@ export function restInCanopyBed(
     },
   };
   return next;
+}
+
+// ==========================================
+// ADVENTURER'S GUILD RANK SYSTEM (F -> S)
+// ==========================================
+export interface GuildRankMeta {
+  rank: GuildRank;
+  minMerit: number;
+  discountPct: number;
+  title: string;
+  rewardCloakId?: string;
+}
+
+export const GUILD_RANKS: GuildRankMeta[] = [
+  { rank: 'F', minMerit: 0, discountPct: 0, title: 'Fledgling Wanderer' },
+  { rank: 'E', minMerit: 40, discountPct: 4, title: 'Iron-Tier Initiate' },
+  { rank: 'D', minMerit: 100, discountPct: 8, title: 'Bronze Vanguard', rewardCloakId: 'guild_cloak_d' },
+  { rank: 'C', minMerit: 200, discountPct: 12, title: 'Steel Pathfinder' },
+  { rank: 'B', minMerit: 350, discountPct: 16, title: 'Silver Veteran', rewardCloakId: 'guild_cloak_b' },
+  { rank: 'A', minMerit: 550, discountPct: 20, title: 'Crimson Warden' },
+  { rank: 'S', minMerit: 850, discountPct: 25, title: 'Sovereign Guild Legend', rewardCloakId: 'guild_cloak_s' },
+];
+
+export function getGuildRankInfo(merit: number): {
+  current: GuildRankMeta;
+  next: GuildRankMeta | null;
+} {
+  let current = GUILD_RANKS[0];
+  let next: GuildRankMeta | null = GUILD_RANKS[1] ?? null;
+  for (let i = 0; i < GUILD_RANKS.length; i++) {
+    if (merit >= GUILD_RANKS[i].minMerit) {
+      current = GUILD_RANKS[i];
+      next = GUILD_RANKS[i + 1] ?? null;
+    }
+  }
+  return { current, next };
+}
+
+export function getGuildDiscountPct(slot: SaveSlotData): number {
+  const merit = slot.character.guildMerit ?? 0;
+  return getGuildRankInfo(merit).current.discountPct;
+}
+
+export function awardGuildMerit(
+  slot: SaveSlotData,
+  amount: number,
+  reason: string
+): SaveSlotData {
+  const prevMerit = slot.character.guildMerit ?? 0;
+  const prevRank = getGuildRankInfo(prevMerit).current.rank;
+  const nextMerit = prevMerit + amount;
+  const nextInfo = getGuildRankInfo(nextMerit).current;
+
+  let nextItems = [...slot.inventory.items];
+  const extraChronicles: ChronicleEntry[] = [];
+
+  if (nextInfo.rank !== prevRank) {
+    extraChronicles.push({
+      id: `chronicle-${slot.slotId}-grank-${Date.now()}`,
+      day: slot.worldState.day,
+      hour: slot.worldState.hour,
+      locationId: slot.worldState.currentLocationId,
+      category: 'milestone',
+      text: `Promoted to Adventurer's Guild Rank ${nextInfo.rank} (${nextInfo.title}, -${nextInfo.discountPct}% service discount)!`,
+    });
+    if (nextInfo.rewardCloakId) {
+      const cloakTpl = ITEM_TEMPLATES[nextInfo.rewardCloakId];
+      if (
+        cloakTpl &&
+        !nextItems.some((i) => i.templateId === cloakTpl.templateId)
+      ) {
+        nextItems = mergeInventoryItem(
+          nextItems,
+          { ...cloakTpl, quantity: 1 },
+          slot.slotId
+        );
+      }
+    }
+  }
+
+  return {
+    ...slot,
+    updatedAt: new Date().toISOString(),
+    character: {
+      ...slot.character,
+      guildMerit: nextMerit,
+      guildRank: nextInfo.rank,
+    },
+    inventory: {
+      ...slot.inventory,
+      items: nextItems,
+    },
+    chronicles: [
+      ...extraChronicles,
+      {
+        id: `chronicle-${slot.slotId}-merit-${Date.now()}`,
+        day: slot.worldState.day,
+        hour: slot.worldState.hour,
+        locationId: slot.worldState.currentLocationId,
+        category: 'milestone' as const,
+        text: `Earned +${amount} Guild Merit (${reason}).`,
+      },
+      ...slot.chronicles,
+    ].slice(0, 100),
+  };
+}
+
+export function completeGuildErrand(
+  slot: SaveSlotData,
+  kind: 'parcel' | 'sweep'
+): SaveSlotData {
+  const gold = kind === 'parcel' ? 18 : 22;
+  const merit = kind === 'parcel' ? 15 : 20;
+  const updated = applyWorldOutcome(slot, {
+    hoursCost: 2,
+    staminaDelta: -15,
+    hungerDelta: -8,
+    goldDelta: gold,
+    xpDelta: 25,
+    category: 'labor',
+    chronicleText:
+      kind === 'parcel'
+        ? `Completed Guild Parcel Dispatch (+${gold}g, +${merit} Merit).`
+        : `Completed Sewer Pest Sweep for the Guild (+${gold}g, +${merit} Merit).`,
+  });
+  return awardGuildMerit(updated, merit, kind === 'parcel' ? 'Parcel Dispatch' : 'Pest Sweep');
+}
+
+// ==========================================
+// GROG-KRAG ARENA TOURNAMENT
+// ==========================================
+export interface ArenaTierDef {
+  tier: ArenaTier;
+  name: string;
+  waves: number;
+  entryFee: number;
+  rewardGold: number;
+  rewardRep: number;
+  rewardMerit: number;
+  rewardTitle: string;
+  rewardItemId?: string;
+  description: string;
+}
+
+export const ARENA_TIERS: ArenaTierDef[] = [
+  {
+    tier: 'bronze',
+    name: 'Bronze Pit',
+    waves: 3,
+    entryFee: 50,
+    rewardGold: 140,
+    rewardRep: 15,
+    rewardMerit: 20,
+    rewardTitle: 'Pit Brawler',
+    description: '3 Waves: Goblin Raiders, Dire Wolves & Forest Bandits.',
+  },
+  {
+    tier: 'iron',
+    name: 'Iron Pit',
+    waves: 5,
+    entryFee: 100,
+    rewardGold: 320,
+    rewardRep: 25,
+    rewardMerit: 35,
+    rewardTitle: 'Iron Breaker',
+    rewardItemId: 'arena_iron_helm',
+    description: '5 Waves: Crag Ogres, Scorched Wolves & Minotaur Chargers.',
+  },
+  {
+    tier: 'champion',
+    name: 'Blood Champion',
+    waves: 7,
+    entryFee: 150,
+    rewardGold: 620,
+    rewardRep: 40,
+    rewardMerit: 60,
+    rewardTitle: 'Blood Champion',
+    rewardItemId: 'arena_champion_axe',
+    description: '7 Waves + Mini-Boss: Culminates in the War-Pit Juggernaut.',
+  },
+];
+
+export function getArenaEntryFee(slot: SaveSlotData, tier: ArenaTier): number {
+  if (slot.character.race === 'ogre' || slot.character.race === 'goblin') {
+    return 0;
+  }
+  return ARENA_TIERS.find((t) => t.tier === tier)?.entryFee ?? 50;
+}
+
+export function completeArenaTournament(
+  slot: SaveSlotData,
+  tier: ArenaTier
+): SaveSlotData {
+  const def = ARENA_TIERS.find((t) => t.tier === tier);
+  if (!def) return slot;
+
+  let nextItems = [...slot.inventory.items];
+  if (def.rewardItemId) {
+    const tpl = ITEM_TEMPLATES[def.rewardItemId];
+    if (tpl) {
+      nextItems = mergeInventoryItem(
+        nextItems,
+        { ...tpl, quantity: 1 },
+        slot.slotId
+      );
+    }
+  }
+
+  const nextTitles = slot.character.titles.includes(def.rewardTitle)
+    ? slot.character.titles
+    : [...slot.character.titles, def.rewardTitle];
+
+  const prevRep = slot.character.reputation.factions.grog_krag ?? 0;
+
+  let updated: SaveSlotData = {
+    ...slot,
+    inventory: { ...slot.inventory, items: nextItems },
+    character: {
+      ...slot.character,
+      titles: nextTitles,
+      activeTitle: slot.character.activeTitle ?? def.rewardTitle,
+      reputation: {
+        ...slot.character.reputation,
+        factions: {
+          ...slot.character.reputation.factions,
+          grog_krag: prevRep + def.rewardRep,
+        },
+      },
+    },
+  };
+
+  updated = applyWorldOutcome(updated, {
+    goldDelta: def.rewardGold,
+    xpDelta: def.waves * 40,
+    renownDelta: 12,
+    category: 'combat',
+    chronicleText: `Conquered the Grog-Krag ${def.name} (${def.waves} waves)! Earned ${def.rewardGold}g and title "${def.rewardTitle}".`,
+  });
+
+  return awardGuildMerit(updated, def.rewardMerit, `${def.name} Victory`);
 }

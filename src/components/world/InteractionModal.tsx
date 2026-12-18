@@ -14,12 +14,17 @@ import {
 } from '../../core/engine/craftingEngine';
 import {
   buyFromCityMarket,
+  buyFromNightBroker,
   buyFromRoyalQuartermaster,
+  claimNightAuction,
   clearOutlawBounty,
   ensureCityMarket,
+  ensureNightAuction,
   getEffectiveKingdomReputation,
   getLawfulRaceMarkupPct,
+  getNightBrokerStock,
   isPlayerDisguised,
+  placeNightAuctionBid,
   sellToCityMarket,
   SETTLEMENTS,
   stealFromMerchant,
@@ -27,18 +32,23 @@ import {
 } from '../../core/engine/economyEngine';
 import {
   acceptBounty,
+  ARENA_TIERS,
   buyEstateDeed,
   buyEstateUpgrade,
   buyPlayerStallDeed,
   buyStorageChestDeed,
   cancelStallListing,
   CHEST_DEED_PRICE,
+  completeGuildErrand,
   depositToChest,
   dismissCompanion,
   ensureBounties,
   equipLoadoutPreset,
   ESTATE_DEED_PRICE,
   ESTATE_UPGRADES,
+  getArenaEntryFee,
+  getGuildDiscountPct,
+  getGuildRankInfo,
   getPropertyDeedPrice,
   getPropertyState,
   giftToCompanion,
@@ -71,7 +81,7 @@ import {
   isQuestStageReady,
   RACIAL_QUEST_BY_NPC_ID,
 } from '../../core/data/quests';
-import type { RaceId, SaveSlotData, ToolKind } from '../../core/types/saveSlot';
+import type { ArenaTier, RaceId, SaveSlotData, ToolKind } from '../../core/types/saveSlot';
 import type { WorldEntity } from '../../core/world/ashfordMap';
 import {
   checkEvolutionRequirements,
@@ -96,6 +106,7 @@ interface InteractionModalProps {
   onDiscoverRace: (raceId: RaceId) => Promise<void>;
   onRetire?: () => Promise<void>;
   onTriggerMetamorphosis?: (fromRace: RaceId, toRace: RaceId) => void;
+  onStartArena?: (tier: ArenaTier) => void;
 }
 
 const BOOK_STOCK: { key: keyof typeof ITEM_TEMPLATES; basePrice: number }[] = [
@@ -127,6 +138,7 @@ export function InteractionModal({
   onDiscoverRace,
   onRetire,
   onTriggerMetamorphosis,
+  onStartArena,
 }: InteractionModalProps) {
   const [travelNotice, setTravelNotice] = useState<string | null>(null);
   const [stallPriceInput, setStallPriceInput] = useState<number>(15);
@@ -134,6 +146,7 @@ export function InteractionModal({
   const [crimeResult, setCrimeResult] = useState<string | null>(null);
   const [jailFeedback, setJailFeedback] = useState<string | null>(null);
   const [companionFeedback, setCompanionFeedback] = useState<string | null>(null);
+  const [auctionMsg, setAuctionMsg] = useState<string | null>(null);
   const [isFishingCasting, setIsFishingCasting] = useState(false);
   const [fishingCursor, setFishingCursor] = useState(50);
   const [fishingResult, setFishingResult] = useState<string | null>(null);
@@ -888,7 +901,81 @@ export function InteractionModal({
           )}
 
           {entity.kind === 'bounty_board' && (
-            <div className="space-y-2.5">
+            <div className="space-y-3">
+              {(() => {
+                const merit = character.guildMerit ?? 0;
+                const { current: rankInfo, next: nextRank } = getGuildRankInfo(merit);
+                const rankOrder = ['F', 'E', 'D', 'C', 'B', 'A', 'S'];
+                const isRankBPlus = rankOrder.indexOf(rankInfo.rank) >= 4;
+                return (
+                  <div className="border border-[#A67C37] bg-[#EAE2D3] p-2.5 text-xs">
+                    <div className="flex items-center justify-between font-bold text-[#1E1B18]">
+                      <span className="font-display">
+                        Adventurer&apos;s Guild: Rank {rankInfo.rank} ({rankInfo.title})
+                      </span>
+                      <span className="font-mono text-[#8B2635]">
+                        {merit} Merit
+                      </span>
+                    </div>
+                    <div className="mt-0.5 flex items-center justify-between font-mono text-[10px] text-[#5C5346]">
+                      <span>Service Discount: -{rankInfo.discountPct}%</span>
+                      <span>
+                        {nextRank
+                          ? `Next Rank ${nextRank.rank}: ${nextRank.minMerit} Merit`
+                          : 'Max Rank S'}
+                      </span>
+                    </div>
+                    <div className="mt-2 grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        disabled={stamina < 15}
+                        onClick={() => {
+                          sfxEngine.playCoin();
+                          void onUpdateSlot((s) => completeGuildErrand(s, 'parcel'));
+                        }}
+                        className="border border-[#7A5C29] bg-[#F4EFE6] px-2 py-1 text-[10px] font-semibold text-[#1E1B18] hover:bg-[#DFD4BE] disabled:opacity-45"
+                      >
+                        Guild Parcel (+18g, +15 Merit)
+                      </button>
+                      <button
+                        type="button"
+                        disabled={stamina < 15}
+                        onClick={() => {
+                          sfxEngine.playCoin();
+                          void onUpdateSlot((s) => completeGuildErrand(s, 'sweep'));
+                        }}
+                        className="border border-[#7A5C29] bg-[#F4EFE6] px-2 py-1 text-[10px] font-semibold text-[#1E1B18] hover:bg-[#DFD4BE] disabled:opacity-45"
+                      >
+                        Sewer Sweep (+22g, +20 Merit)
+                      </button>
+                    </div>
+                    {isRankBPlus && (
+                      <div className="mt-2 flex items-center justify-between border-t border-[#C8BFA8] pt-1.5 text-[11px]">
+                        <span className="font-semibold text-[#3A5A40]">
+                          Rank B+ Secret Contract: Abyssal Sanctum Purge
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            sfxEngine.playCoin();
+                            void onUpdateSlot((s) => ({
+                              ...s,
+                              worldState: {
+                                ...s.worldState,
+                                currentLocationId: 'scorched_crags',
+                              },
+                            }));
+                            onClose();
+                          }}
+                          className="border border-[#3A5A40] bg-[#3A5A40] px-2 py-0.5 text-[10px] font-semibold text-[#F4EFE6]"
+                        >
+                          Deploy
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
               <p className="text-xs text-[#5C5346]">
                 Hunting contracts posted by local bailiffs. Accept a contract
                 and slay the named Elite target in its wilderness zone.
@@ -1833,7 +1920,10 @@ export function InteractionModal({
                 </div>
               </button>
               {(() => {
-                const bedCost = homelandActive ? 0 : 10;
+                const guildDisc = getGuildDiscountPct(slot);
+                const bedCost = homelandActive
+                  ? 0
+                  : Math.max(1, Math.round(10 * (1 - guildDisc / 100)));
                 return (
                   <button
                     type="button"
@@ -1852,14 +1942,16 @@ export function InteractionModal({
                             ? 'Stood motionless in a rented alcove for 8 hours (Golems must use Monster Cores to mend HP).'
                             : homelandActive
                               ? 'Rested free of charge in a homeland hearth bed for 8 hours.'
-                              : 'Rented a warm tavern bed for 10g and slept for 8 hours.',
+                              : `Rented a warm tavern bed for ${bedCost}g and slept for 8 hours.`,
                       })
                     }
                     className="w-full border border-[#3A5A40] bg-[#3A5A40] px-4 py-2 text-left text-xs text-[#F4EFE6] hover:bg-[#2F4A34] disabled:opacity-45"
                   >
                     <div className="flex justify-between font-semibold">
                       <span>{homelandActive ? 'Rest in Homeland Bed' : 'Rent Tavern Bed'}</span>
-                      <span className="font-mono">{homelandActive ? 'Free (Kin)' : '10g'}</span>
+                      <span className="font-mono">
+                        {homelandActive ? 'Free (Kin)' : `${bedCost}g`}
+                      </span>
                     </div>
                     <div className="mt-0.5 font-mono text-[11px] text-[#EAE2D3]">
                       8h &middot; Full Stamina{character.race === 'golem' ? '' : ' & HP'}
@@ -2748,6 +2840,194 @@ export function InteractionModal({
               </div>
             </div>
           )}
+
+          {entity.kind === 'arena_master' && (
+            <div className="space-y-3">
+              <div className="border border-[#A67C37] bg-[#EAE2D3] p-2.5 text-xs">
+                <div className="font-display font-bold text-[#1E1B18]">
+                  Grog-Krag War-Pit Tournament
+                </div>
+                <p className="mt-1 text-[#5C5346]">
+                  Fight solo wave survival inside the locked stone pit (companions
+                  wait outside). Defeats are <strong>non-lethal</strong> even in
+                  Ironman. <strong>Ogre &amp; Goblin</strong> kin enter free!
+                </p>
+              </div>
+              <div className="space-y-2">
+                {ARENA_TIERS.map((t) => {
+                  const fee = getArenaEntryFee(slot, t.tier);
+                  return (
+                    <div
+                      key={t.tier}
+                      className="flex items-center justify-between gap-3 border border-[#C8BFA8] bg-[#EAE2D3] p-2.5 text-xs"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="font-display font-bold text-[#1E1B18]">
+                          {t.name} ({t.waves} Waves)
+                        </div>
+                        <div className="text-[11px] text-[#5C5346]">
+                          {t.description}
+                        </div>
+                        <div className="mt-0.5 font-mono text-[10px] text-[#3A5A40]">
+                          Reward: {t.rewardGold}g, +{t.rewardMerit} Merit, Title &ldquo;
+                          {t.rewardTitle}&rdquo;
+                          {t.rewardItemId
+                            ? ` + ${ITEM_TEMPLATES[t.rewardItemId]?.name ?? t.rewardItemId}`
+                            : ''}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={inventory.gold < fee}
+                        onClick={() => {
+                          sfxEngine.playCoin();
+                          onStartArena?.(t.tier);
+                        }}
+                        className="shrink-0 border border-[#8B2635] bg-[#8B2635] px-3 py-1.5 font-mono text-[11px] font-semibold text-[#F4EFE6] hover:bg-[#721E2A] disabled:opacity-45"
+                      >
+                        {fee === 0 ? 'Enter (Free)' : `Enter (${fee}g)`}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {entity.kind === 'night_broker' && (() => {
+            const stock = getNightBrokerStock(worldState.day);
+            const auction = ensureNightAuction(slot);
+            const aucTpl = ITEM_TEMPLATES[auction.itemId];
+            return (
+              <div className="space-y-4">
+                <div className="border border-[#4A2563] bg-[#1E1926] p-2.5 text-xs text-[#F4EFE6]">
+                  <strong>Shadowport Nocturnal Exchange (21:00–04:00):</strong>{' '}
+                  Rare metamorphosis catalysts, Royal Pardon Scrolls, and a nightly
+                  Blind Dark Auction.
+                </div>
+
+                <div>
+                  <h4 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#5C5346]">
+                    Rotating Night Stock
+                  </h4>
+                  <div className="max-h-[170px] space-y-1.5 overflow-y-auto pr-1">
+                    {stock.map((entry) => {
+                      const tpl = ITEM_TEMPLATES[entry.itemId];
+                      if (!tpl) return null;
+                      const tooHeavy =
+                        currentWeight + tpl.weight > inventory.maxWeight;
+                      return (
+                        <div
+                          key={entry.itemId}
+                          className="flex items-center justify-between gap-2 border border-[#C8BFA8] bg-[#EAE2D3] px-2.5 py-1.5 text-xs"
+                        >
+                          <div className="flex min-w-0 flex-1 items-center gap-2">
+                            <ItemIconCanvas
+                              item={{ ...tpl, id: `nb-${entry.itemId}`, quantity: 1 }}
+                              size={20}
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate font-semibold">
+                                {tpl.name}
+                              </div>
+                              <div className="truncate text-[10px] text-[#5C5346]">
+                                {tpl.description}
+                              </div>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={inventory.gold < entry.price || tooHeavy}
+                            onClick={() => {
+                              sfxEngine.playCoin();
+                              void onUpdateSlot((s) =>
+                                buyFromNightBroker(s, entry.itemId, entry.price)
+                              );
+                            }}
+                            className="shrink-0 border border-[#4A2563] bg-[#1E1B18] px-2.5 py-1 font-mono text-[10px] font-semibold text-[#F4EFE6] hover:bg-[#4A2563] disabled:opacity-45"
+                          >
+                            {entry.price}g
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Nightly 1-Item Blind Dark Auction */}
+                <div className="border-t border-[#C8BFA8] pt-3">
+                  <h4 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#8B2635]">
+                    Nightly Dark Auction (Before 04:00)
+                  </h4>
+                  {aucTpl && (
+                    <div className="space-y-2 border border-[#A67C37] bg-[#EAE2D3] p-3 text-xs">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <ItemIconCanvas
+                            item={{ ...aucTpl, id: 'auc-lot', quantity: 1 }}
+                            size={24}
+                          />
+                          <div>
+                            <div className="font-bold text-[#1E1B18]">
+                              {aucTpl.name}
+                            </div>
+                            <div className="font-mono text-[10px] text-[#5C5346]">
+                              High Bidder: {auction.highBidder} &middot;{' '}
+                              {auction.currentBid}g
+                            </div>
+                          </div>
+                        </div>
+                        {auction.settled && (
+                          <span className="font-mono text-[10px] font-bold uppercase text-[#3A5A40]">
+                            Sold
+                          </span>
+                        )}
+                      </div>
+                      {auctionMsg && (
+                        <div className="border border-[#A67C37] bg-[#F4EFE6] px-2 py-1 text-[11px] text-[#1E1B18]">
+                          {auctionMsg}
+                        </div>
+                      )}
+                      {!auction.settled && (
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            disabled={inventory.gold < auction.currentBid + 25}
+                            onClick={() => {
+                              let msg = '';
+                              void onUpdateSlot((s) => {
+                                const res = placeNightAuctionBid(s, 25);
+                                msg = res.message;
+                                return res.slot;
+                              });
+                              setAuctionMsg(msg);
+                            }}
+                            className="flex-1 border border-[#4A2563] bg-[#4A2563] px-3 py-1.5 font-mono text-[11px] font-semibold text-[#F4EFE6] disabled:opacity-45"
+                          >
+                            Bid +25g ({auction.currentBid + 25}g)
+                          </button>
+                          {auction.playerBid && (
+                            <button
+                              type="button"
+                              disabled={inventory.gold < auction.currentBid}
+                              onClick={() => {
+                                sfxEngine.playLevelUp();
+                                void onUpdateSlot((s) => claimNightAuction(s));
+                                setAuctionMsg(`Claimed ${aucTpl.name}!`);
+                              }}
+                              className="flex-1 border border-[#3A5A40] bg-[#3A5A40] px-3 py-1.5 font-mono text-[11px] font-semibold text-[#F4EFE6]"
+                            >
+                              Settle &amp; Claim ({auction.currentBid}g)
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
 
           {entity.kind === 'ancient_obelisk' && (() => {
             const ob = OBELISK_BY_ID[entity.id];

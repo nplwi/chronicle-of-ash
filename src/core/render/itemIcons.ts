@@ -253,6 +253,52 @@ export function drawItemPixelIcon(
     }
 
     // ==========================================
+    // 0C. ARENA, NIGHT BROKER & GUILD RANK ITEMS
+    // ==========================================
+    if (tpl === 'royal_pardon_scroll') {
+      px(5, 4, 14, 16, '#EFE6D5');
+      px(4, 4, 16, 3, '#D49B4B');
+      px(4, 17, 16, 3, '#D49B4B');
+      px(7, 9, 10, 2, '#5C5346');
+      px(7, 12, 7, 2, '#5C5346');
+      px(13, 13, 4, 4, '#8B2635');
+      return;
+    }
+    if (tpl === 'arena_iron_helm') {
+      px(5, 5, 14, 14, '#5D646B');
+      px(6, 6, 12, 10, '#8A96A3');
+      px(9, 11, 6, 6, '#14100E');
+      px(11, 3, 2, 4, '#8B2635');
+      return;
+    }
+    if (tpl === 'arena_champion_axe') {
+      drawDiagonalShaft(px, '#5E3D25', '#8C5E3C');
+      px(10, 3, 10, 9, '#4E565E');
+      px(11, 4, 8, 7, '#CBD8E6');
+      px(17, 5, 3, 5, '#8B2635');
+      return;
+    }
+    if (tpl === 'guild_cloak_d' || tpl === 'guild_cloak_b' || tpl === 'guild_cloak_s') {
+      const main =
+        tpl === 'guild_cloak_s'
+          ? '#8B2635'
+          : tpl === 'guild_cloak_b'
+            ? '#3B6291'
+            : '#754C2E';
+      const trim =
+        tpl === 'guild_cloak_s'
+          ? '#F7D046'
+          : tpl === 'guild_cloak_b'
+            ? '#CBD8E6'
+            : '#D49B4B';
+      px(6, 3, 12, 5, trim);
+      px(4, 7, 16, 13, main);
+      px(8, 7, 8, 12, trim);
+      px(10, 9, 4, 3, '#FFFDF5');
+      return;
+    }
+
+    // ==========================================
     // 1. MAIN HAND (45-deg Diagonal Orientation)
     // ==========================================
     if (tpl === 'rusty_shortsword') {

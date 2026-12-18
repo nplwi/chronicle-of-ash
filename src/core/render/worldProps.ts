@@ -604,6 +604,28 @@ export function drawWorldProp(
     ctx.fillRect(cx - 2, cy - 22, 4, 5);
     ctx.fillRect(cx - 2, cy - 13, 4, 6);
     ctx.fillRect(cx - 2, cy - 4, 4, 4);
+  } else if (entity.kind === 'arena_master') {
+    // Grog-Krag Arena Master Banner & Iron War-Post
+    ctx.fillStyle = '#14100E';
+    ctx.fillRect(cx - 12, cy - 22, 24, 28);
+    ctx.fillStyle = '#8B2635';
+    ctx.fillRect(cx - 10, cy - 20, 20, 18);
+    ctx.fillStyle = '#D49B4B';
+    ctx.fillRect(cx - 6, cy - 16, 12, 4);
+    ctx.fillRect(cx - 2, cy - 12, 4, 8);
+  } else if (entity.kind === 'night_broker') {
+    // Shadowport Nocturnal Alcove Stall (Lantern-lit Violet Awning)
+    ctx.fillStyle = '#14100E';
+    ctx.fillRect(cx - 14, cy - 16, 28, 22);
+    ctx.fillStyle = '#3D2459';
+    ctx.fillRect(cx - 13, cy - 15, 26, 8);
+    ctx.fillStyle = '#754C2E';
+    ctx.fillRect(cx - 12, cy - 7, 24, 12);
+    ctx.fillStyle = '#C94A6A';
+    ctx.fillRect(cx - 10, cy - 15, 4, 8);
+    ctx.fillRect(cx + 6, cy - 15, 4, 8);
+    ctx.fillStyle = '#F7D046';
+    ctx.fillRect(cx + 9, cy - 6, 3, 4);
   }
 
   if (isHighlighted) {

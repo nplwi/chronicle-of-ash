@@ -8,6 +8,7 @@ import {
   type DartEmitter,
 } from '../../core/engine/dungeonEngine';
 import type {
+  ArenaTier,
   BountyContract,
   CharacterSkill,
   CompanionState,
@@ -157,6 +158,8 @@ interface GameWorldCanvasProps {
   estateReturnZone?: { zoneId: string; tx: number; ty: number } | null;
   estateOwned?: boolean;
   playerName?: string;
+  activeArena?: { tier: ArenaTier; wave: number; totalWaves: number } | null;
+  onArenaWaveClear?: () => void;
   onAssaultTownNpc?: (npcName: string) => void;
   onCombatStateChange?: (inCombat: boolean) => void;
   onSkillCooldownsChange?: (cds: Record<string, number>) => void;
@@ -492,6 +495,8 @@ export function GameWorldCanvas({
   estateReturnZone,
   estateOwned,
   playerName,
+  activeArena,
+  onArenaWaveClear,
   onAssaultTownNpc,
   onCombatStateChange,
   onSkillCooldownsChange,
@@ -575,6 +580,7 @@ export function GameWorldCanvas({
     feedbacks: [] as FloatingText[],
     keys: new Set<string>(),
     lastNearbyId: null as string | null,
+    arenaWaveCleared: false,
     pendingSpawn: null as { tx: number; ty: number } | null,
   });
 
@@ -608,6 +614,8 @@ export function GameWorldCanvas({
     estateReturnZone,
     estateOwned,
     playerName,
+    activeArena,
+    onArenaWaveClear,
     onAssaultTownNpc,
     onCombatStateChange,
     onSkillCooldownsChange,
@@ -654,6 +662,8 @@ export function GameWorldCanvas({
     estateReturnZone,
     estateOwned,
     playerName,
+    activeArena,
+    onArenaWaveClear,
     onAssaultTownNpc,
     onCombatStateChange,
     onSkillCooldownsChange,
@@ -736,6 +746,91 @@ export function GameWorldCanvas({
       propsRef.current.onNearbyEntityChange(null);
     }
   }, [zoneId]);
+
+  // Grog-Krag Arena Wave Spawner & Cleanup
+  useEffect(() => {
+    const st = stateRef.current;
+    if (!activeArena) {
+      if (st.zoneId === 'grog_krag') {
+        st.monsters = [];
+      }
+      st.arenaWaveCleared = false;
+      return;
+    }
+    if (st.zoneId !== 'grog_krag') return;
+
+    st.arenaWaveCleared = false;
+    if (activeArena.wave === 1) {
+      st.x = 31.5 * TILE_SIZE;
+      st.y = 25.5 * TILE_SIZE;
+    }
+
+    const waveDefs: Record<ArenaTier, string[][]> = {
+      bronze: [
+        ['goblin_scout', 'goblin_scout'],
+        ['dire_wolf', 'goblin_scout'],
+        ['forest_bandit', 'forest_bandit'],
+      ],
+      iron: [
+        ['crag_ogre', 'goblin_scout'],
+        ['crag_ogre', 'dire_wolf'],
+        ['crag_ogre', 'crag_ogre'],
+        ['minotaur', 'dire_wolf'],
+        ['minotaur', 'crag_ogre'],
+      ],
+      champion: [
+        ['crag_ogre', 'forest_bandit'],
+        ['crag_ogre', 'crag_ogre'],
+        ['minotaur', 'crag_ogre'],
+        ['minotaur', 'minotaur'],
+        ['lesser_demon', 'minotaur'],
+        ['lesser_demon', 'lesser_demon'],
+        ['archdemon_boss'],
+      ],
+    };
+
+    const picks = waveDefs[activeArena.tier][activeArena.wave - 1] ?? ['goblin_scout'];
+    st.monsters = picks
+      .map((archId, idx) => {
+        const baseArch = MONSTER_ARCHETYPES[archId];
+        if (!baseArch) return null;
+        const isJuggernaut =
+          activeArena.tier === 'champion' &&
+          activeArena.wave === activeArena.totalWaves &&
+          archId === 'archdemon_boss';
+        const arch: MonsterArchetype = isJuggernaut
+          ? {
+              ...baseArch,
+              name: 'War-Pit Juggernaut',
+              maxHp: 380,
+              damage: 28,
+            }
+          : baseArch;
+        const sx = (27.5 + (idx % 3) * 3.5) * TILE_SIZE;
+        const sy = (20.5 + Math.floor(idx / 3) * 2.5) * TILE_SIZE;
+        return {
+          uid: `arena-${activeArena.tier}-w${activeArena.wave}-${idx}`,
+          archetype: arch,
+          spawnX: sx,
+          spawnY: sy,
+          x: sx,
+          y: sy,
+          vx: 0,
+          vy: 0,
+          hp: arch.maxHp,
+          patrolAngle: 0,
+          patrolTimer: 0.5,
+          windupTimer: 0,
+          cooldownTimer: 0.6,
+          hitFlash: 0,
+          respawnTimer: 999,
+          facingRight: true,
+          isMoving: false,
+          slowTimer: 0,
+        };
+      })
+      .filter((m): m is ActiveMonster => Boolean(m));
+  }, [activeArena?.tier, activeArena?.wave, activeArena?.totalWaves, zoneId]);
 
   useEffect(() => {
     const onResize = () => {
@@ -1101,6 +1196,12 @@ export function GameWorldCanvas({
       let bestDist = 46;
       for (const entity of zone.entities) {
         if (
+          entity.kind === 'night_broker' &&
+          !(propsRef.current.worldHour >= 21 || propsRef.current.worldHour < 4)
+        ) {
+          continue;
+        }
+        if (
           st.zoneId === 'player_estate' &&
           ((entity.id === 'estate_bed' &&
             !propsRef.current.estateUpgrades?.canopy_bed) ||
@@ -1387,8 +1488,19 @@ export function GameWorldCanvas({
         const nx = st.x + vx * speed * dt;
         const ny = st.y + vy * speed * dt;
 
-        if (canStandAt(zone, nx, st.y, st.z, p.jailCellLocked)) st.x = nx;
-        if (canStandAt(zone, st.x, ny, st.z, p.jailCellLocked)) st.y = ny;
+        const insideArena = (txX: number, txY: number) =>
+          !p.activeArena ||
+          (txX >= 25 * TILE_SIZE &&
+            txX <= 38 * TILE_SIZE &&
+            txY >= 19 * TILE_SIZE &&
+            txY <= 28 * TILE_SIZE);
+
+        if (insideArena(nx, st.y) && canStandAt(zone, nx, st.y, st.z, p.jailCellLocked)) {
+          st.x = nx;
+        }
+        if (insideArena(st.x, ny) && canStandAt(zone, st.x, ny, st.z, p.jailCellLocked)) {
+          st.y = ny;
+        }
       } else {
         st.isMoving = false;
       }
@@ -1449,6 +1561,7 @@ export function GameWorldCanvas({
           }
 
           if (m.hp <= 0) {
+            if (p.activeArena) continue;
             m.respawnTimer -= dt;
             if (m.respawnTimer <= 0) {
               m.hp = m.archetype.maxHp;
@@ -1582,6 +1695,16 @@ export function GameWorldCanvas({
         p.onCombatStateChange?.(anyAggro);
       }
 
+      if (
+        p.activeArena &&
+        !st.arenaWaveCleared &&
+        st.monsters.length > 0 &&
+        st.monsters.every((m) => m.hp <= 0)
+      ) {
+        st.arenaWaveCleared = true;
+        p.onArenaWaveClear?.();
+      }
+
       function applyHitToPlayer(rawDamage: number) {
         if (Math.random() * 100 < p.derivedStats.dodgeChancePct) {
           st.feedbacks.push({
@@ -1609,8 +1732,8 @@ export function GameWorldCanvas({
         p.onPlayerDamaged(mitigated);
       }
 
-      // Companions AI (follow / hold / retreat & fight nearby monsters)
-      if (!p.isModalOpen && p.companions.length > 0 && st.zoneId !== 'town_jail') {
+      // Companions AI (follow / hold / retreat & fight nearby monsters; solo in Arena)
+      if (!p.isModalOpen && !p.activeArena && p.companions.length > 0 && st.zoneId !== 'town_jail') {
         for (let idx = 0; idx < p.companions.length; idx++) {
           const comp = p.companions[idx];
           let actor = st.companionActors.find((a) => a.id === comp.id);
@@ -1919,6 +2042,12 @@ export function GameWorldCanvas({
       let bestDist = 46;
       for (const entity of zone.entities) {
         if (
+          entity.kind === 'night_broker' &&
+          !(propsRef.current.worldHour >= 21 || propsRef.current.worldHour < 4)
+        ) {
+          continue;
+        }
+        if (
           st.zoneId === 'player_estate' &&
           ((entity.id === 'estate_bed' && !p.estateUpgrades?.canopy_bed) ||
             (entity.id === 'estate_mannequin' &&
@@ -2093,6 +2222,12 @@ export function GameWorldCanvas({
           ...ySortedTiles,
           ...zone.entities
             .filter((entity) => {
+              if (
+                entity.kind === 'night_broker' &&
+                !(p.worldHour >= 21 || p.worldHour < 4)
+              ) {
+                return false;
+              }
               if (zone.id !== 'player_estate') return true;
               if (entity.id === 'estate_bed') {
                 return Boolean(p.estateUpgrades?.canopy_bed);

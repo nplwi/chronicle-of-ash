@@ -85,7 +85,9 @@ export type EntityKind =
   | 'estate_bed'
   | 'estate_mannequin'
   | 'estate_hearth'
-  | 'ancient_obelisk';
+  | 'ancient_obelisk'
+  | 'arena_master'
+  | 'night_broker';
 
 export interface WorldEntity {
   id: string;

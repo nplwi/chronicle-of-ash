@@ -1,5 +1,17 @@
 export type SlotId = 1 | 2 | 3;
 
+export type GuildRank = 'F' | 'E' | 'D' | 'C' | 'B' | 'A' | 'S';
+export type ArenaTier = 'bronze' | 'iron' | 'champion';
+
+export interface NightAuctionState {
+  day: number;
+  itemId: string;
+  currentBid: number;
+  highBidder: string;
+  playerBid: boolean;
+  settled: boolean;
+}
+
 export type RaceId =
   | 'human'
   | 'vampire'
@@ -68,6 +80,8 @@ export interface CharacterState {
   trainingQuests?: Record<string, TrainingQuestProgress>;
   racialQuests?: Record<string, RacialQuestProgress>;
   awakenedObelisks?: string[];
+  guildMerit?: number;
+  guildRank?: GuildRank;
   monsterKills?: number;
   hotbar?: (string | null)[];
   skillHotbar?: (string | null)[];
@@ -222,6 +236,7 @@ export interface WorldState {
     sentenceHours: number;
     bailGold: number;
   } | null;
+  nightAuction?: NightAuctionState | null;
 }
 
 export interface StallListing {

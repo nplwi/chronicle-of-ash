@@ -3,6 +3,7 @@ import { getKingdomSovereignty, hasHomelandBlessing } from '../data/races';
 import type {
   CityMarketState,
   MarketListing,
+  NightAuctionState,
   SaveSlotData,
 } from '../types/saveSlot';
 import {
@@ -787,4 +788,179 @@ export function travelToSettlement(
   };
 
   return { slot: next, ambushNote };
+}
+
+// ==========================================
+// SHADOWPORT NIGHT BROKER & BLIND AUCTION (21:00 - 04:00)
+// ==========================================
+export const NIGHT_BROKER_POOL: { itemId: string; price: number }[] = [
+  { itemId: 'royal_pardon_scroll', price: 140 },
+  { itemId: 'blood_vial', price: 85 },
+  { itemId: 'cursed_skull', price: 95 },
+  { itemId: 'ogre_mutagen', price: 110 },
+  { itemId: 'minotaur_horn', price: 105 },
+  { itemId: 'ancient_core', price: 135 },
+  { itemId: 'cursed_relic', price: 160 },
+  { itemId: 'monster_core', price: 65 },
+  { itemId: 'book_necromancy', price: 70 },
+  { itemId: 'book_whirlwind', price: 60 },
+];
+
+export function getNightBrokerStock(
+  day: number
+): { itemId: string; price: number }[] {
+  const rot = day % NIGHT_BROKER_POOL.length;
+  const rotated = [
+    ...NIGHT_BROKER_POOL.slice(rot),
+    ...NIGHT_BROKER_POOL.slice(0, rot),
+  ];
+  // Always keep Royal Pardon Scroll available + 5 rotating rare wares
+  const pardon = NIGHT_BROKER_POOL[0];
+  const picks = rotated.filter((x) => x.itemId !== 'royal_pardon_scroll').slice(0, 5);
+  return [pardon, ...picks];
+}
+
+export function buyFromNightBroker(
+  slot: SaveSlotData,
+  itemId: string,
+  price: number
+): SaveSlotData {
+  const tpl = ITEM_TEMPLATES[itemId];
+  if (!tpl || slot.inventory.gold < price) return slot;
+  const curW = getInventoryWeight(slot.inventory.items);
+  if (curW + tpl.weight > slot.inventory.maxWeight) return slot;
+  return {
+    ...slot,
+    updatedAt: new Date().toISOString(),
+    inventory: {
+      ...slot.inventory,
+      gold: slot.inventory.gold - price,
+      items: mergeInventoryItem(
+        slot.inventory.items,
+        { ...tpl, quantity: 1 },
+        slot.slotId
+      ),
+    },
+    chronicles: [
+      {
+        id: `chronicle-${slot.slotId}-nb-${Date.now()}`,
+        day: slot.worldState.day,
+        hour: slot.worldState.hour,
+        locationId: slot.worldState.currentLocationId,
+        category: 'market' as const,
+        text: `Bought ${tpl.name} from Shadowport’s Night Broker for ${price}g.`,
+      },
+      ...slot.chronicles,
+    ].slice(0, 100),
+  };
+}
+
+const AUCTION_LOT_POOL = [
+  { itemId: 'abyssal_core', startBid: 110 },
+  { itemId: 'arena_champion_axe', startBid: 160 },
+  { itemId: 'royal_pardon_scroll', startBid: 95 },
+  { itemId: 'cursed_relic', startBid: 130 },
+  { itemId: 'ancient_core', startBid: 120 },
+  { itemId: 'blood_vial', startBid: 75 },
+];
+
+const NPC_BIDDERS = ['Lord Vesper', 'Broker Vane', 'Warchief Gorgutz', 'Lady Carmilla'];
+
+export function ensureNightAuction(slot: SaveSlotData): NightAuctionState {
+  const cur = slot.worldState.nightAuction;
+  if (cur && cur.day === slot.worldState.day) return cur;
+  const pick = AUCTION_LOT_POOL[slot.worldState.day % AUCTION_LOT_POOL.length];
+  return {
+    day: slot.worldState.day,
+    itemId: pick.itemId,
+    currentBid: pick.startBid,
+    highBidder: NPC_BIDDERS[slot.worldState.day % NPC_BIDDERS.length],
+    playerBid: false,
+    settled: false,
+  };
+}
+
+export function placeNightAuctionBid(
+  slot: SaveSlotData,
+  increment = 25
+): { slot: SaveSlotData; message: string } {
+  const auction = ensureNightAuction(slot);
+  if (auction.settled) {
+    return { slot, message: 'Tonight’s Dark Auction has already concluded.' };
+  }
+  const myBid = auction.currentBid + increment;
+  if (slot.inventory.gold < myBid) {
+    return { slot, message: `Need ${myBid}g to outbid ${auction.highBidder}.` };
+  }
+
+  // 45% chance an NPC counter-bids once; otherwise player holds the winning bid!
+  const npcCounter = Math.random() < 0.45 && myBid < 420;
+  if (npcCounter) {
+    const rival = NPC_BIDDERS[(slot.worldState.day + myBid) % NPC_BIDDERS.length];
+    const rivalBid = myBid + 20;
+    const nextAuction: NightAuctionState = {
+      ...auction,
+      currentBid: rivalBid,
+      highBidder: rival,
+      playerBid: false,
+    };
+    return {
+      slot: {
+        ...slot,
+        worldState: { ...slot.worldState, nightAuction: nextAuction },
+      },
+      message: `${rival} immediately raised the bid to ${rivalBid}g!`,
+    };
+  }
+
+  const nextAuction: NightAuctionState = {
+    ...auction,
+    currentBid: myBid,
+    highBidder: slot.character.name,
+    playerBid: true,
+  };
+  return {
+    slot: {
+      ...slot,
+      worldState: { ...slot.worldState, nightAuction: nextAuction },
+    },
+    message: `You hold the high bid at ${myBid}g! Settle before dawn (04:00) to claim.`,
+  };
+}
+
+export function claimNightAuction(slot: SaveSlotData): SaveSlotData {
+  const auction = ensureNightAuction(slot);
+  if (auction.settled || !auction.playerBid) return slot;
+  if (slot.inventory.gold < auction.currentBid) return slot;
+  const tpl = ITEM_TEMPLATES[auction.itemId];
+  if (!tpl) return slot;
+
+  return {
+    ...slot,
+    updatedAt: new Date().toISOString(),
+    worldState: {
+      ...slot.worldState,
+      nightAuction: { ...auction, settled: true },
+    },
+    inventory: {
+      ...slot.inventory,
+      gold: slot.inventory.gold - auction.currentBid,
+      items: mergeInventoryItem(
+        slot.inventory.items,
+        { ...tpl, quantity: 1 },
+        slot.slotId
+      ),
+    },
+    chronicles: [
+      {
+        id: `chronicle-${slot.slotId}-auc-${Date.now()}`,
+        day: slot.worldState.day,
+        hour: slot.worldState.hour,
+        locationId: slot.worldState.currentLocationId,
+        category: 'market' as const,
+        text: `Won ${tpl.name} at Shadowport’s Blind Dark Auction for ${auction.currentBid}g!`,
+      },
+      ...slot.chronicles,
+    ].slice(0, 100),
+  };
 }

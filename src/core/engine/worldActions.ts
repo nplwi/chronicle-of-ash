@@ -666,6 +666,46 @@ export function useInventoryItem(
   const item = slot.inventory.items.find((i) => i.id === itemId);
   if (!item) return slot;
 
+  // Royal Pardon Scroll: clears all Wanted / Outlaw status across all kingdoms
+  if (item.templateId === 'royal_pardon_scroll') {
+    const nextItems = slot.inventory.items
+      .map((i) => (i.id === itemId ? { ...i, quantity: i.quantity - 1 } : i))
+      .filter((i) => i.quantity > 0);
+    const remainingIds = new Set(nextItems.map((i) => i.id));
+    const hotbar = (slot.character.hotbar ?? [null, null, null, null]).map((id) =>
+      id && !remainingIds.has(id) ? null : id
+    );
+    return {
+      ...slot,
+      updatedAt: new Date().toISOString(),
+      character: {
+        ...slot.character,
+        hotbar,
+        reputation: {
+          ...slot.character.reputation,
+          infamy: 0,
+          wantedHeat: 0,
+          outlawStatus: false,
+        },
+      },
+      inventory: {
+        ...slot.inventory,
+        items: nextItems,
+      },
+      chronicles: [
+        {
+          id: `chronicle-${slot.slotId}-pardon-${Date.now()}`,
+          day: slot.worldState.day,
+          hour: slot.worldState.hour,
+          locationId: slot.worldState.currentLocationId,
+          category: 'milestone' as const,
+          text: 'Unsealed a Royal Pardon Scroll — all Wanted Heat, Infamy, and Outlaw bounties across every kingdom were expunged!',
+        },
+        ...slot.chronicles,
+      ].slice(0, 100),
+    };
+  }
+
   // Skill Book reading
   if (item.category === 'book' && item.teachesSkillId) {
     const def = SKILL_BY_ID[item.teachesSkillId];

@@ -1,5 +1,6 @@
 import { ITEM_TEMPLATES } from './items';
 import type { RaceId, RacialQuestProgress, SaveSlotData } from '../types/saveSlot';
+import { awardGuildMerit } from '../engine/sandboxEngine';
 import { applyWorldOutcome, mergeInventoryItem } from '../engine/worldActions';
 
 export interface RacialQuestStageDef {
@@ -535,5 +536,5 @@ export function advanceOrCompleteRacialQuest(
     chronicleText: `Completed "${quest.questName}" for ${quest.npcName}! Earned ${quest.rewardGold}g, title "${quest.rewardTitle}", and ${heirloomTpl?.name ?? 'Heirloom'}.`,
   });
 
-  return updated;
+  return awardGuildMerit(updated, 40, `Bloodline Quest: ${quest.questName}`);
 }

@@ -35,7 +35,13 @@ import { SKILL_BY_ID } from '../core/data/skills';
 import { computeDerivedStats } from '../core/engine/derivedStats';
 import { DUNGEON_DEFS } from '../core/engine/dungeonEngine';
 import { arrestPlayerToJail } from '../core/engine/economyEngine';
-import { setCompanionStance } from '../core/engine/sandboxEngine';
+import {
+  ARENA_TIERS,
+  awardGuildMerit,
+  completeArenaTournament,
+  getArenaEntryFee,
+  setCompanionStance,
+} from '../core/engine/sandboxEngine';
 import {
   clamp,
   formatCompactNumber,
@@ -43,7 +49,7 @@ import {
   isStarvationImmune,
   resolveSkillAndItemHotbars,
 } from '../core/engine/worldActions';
-import type { CompanionStance, RaceId, SaveSlotData, WeatherType } from '../core/types/saveSlot';
+import type { ArenaTier, CompanionStance, RaceId, SaveSlotData, WeatherType } from '../core/types/saveSlot';
 import type { WorldEntity } from '../core/world/ashfordMap';
 import type { MonsterArchetype } from '../core/world/monsters';
 import { useSlotManager } from '../store/useSlotManager';
@@ -160,6 +166,11 @@ export function GameHud({ slot }: GameHudProps) {
     toRace: RaceId;
   } | null>(null);
   const [fishingEntity, setFishingEntity] = useState<WorldEntity | null>(null);
+  const [activeArena, setActiveArena] = useState<{
+    tier: ArenaTier;
+    wave: number;
+    totalWaves: number;
+  } | null>(null);
   const [hoveredQuickSlot, setHoveredQuickSlot] = useState<{
     title: string;
     tag: string;
@@ -357,11 +368,34 @@ export function GameHud({ slot }: GameHudProps) {
           ].slice(0, 100),
         };
       });
+      await updateSlot((s) => awardGuildMerit(s, 25, 'Bounty Contract'));
     }
   };
 
   const handlePlayerDamaged = (damage: number) => {
     if (character.vitals.hp - damage <= 0) {
+      if (activeArena) {
+        setActiveArena(null);
+        void updateSlot((s) => ({
+          ...s,
+          character: {
+            ...s.character,
+            vitals: { ...s.character.vitals, hp: 1 },
+          },
+          chronicles: [
+            {
+              id: `chronicle-${s.slotId}-arena-ko-${Date.now()}`,
+              day: s.worldState.day,
+              hour: s.worldState.hour,
+              locationId: 'grog_krag',
+              category: 'combat' as const,
+              text: 'Defeated in the Grog-Krag War-Pit Arena — dragged to the pit edge at 1 HP (non-lethal).',
+            },
+            ...s.chronicles,
+          ].slice(0, 100),
+        }));
+        return;
+      }
       void recordPlayerDefeat();
       return;
     }
@@ -448,6 +482,22 @@ export function GameHud({ slot }: GameHudProps) {
         estateReturnZone={slot.property?.estateReturnZone}
         estateOwned={Boolean(slot.property?.estateOwned || slot.property?.chestUnlocked)}
         playerName={character.name}
+        activeArena={activeArena}
+        onArenaWaveClear={() => {
+          if (!activeArena) return;
+          if (activeArena.wave < activeArena.totalWaves) {
+            sfxEngine.playLevelUp();
+            setActiveArena({
+              ...activeArena,
+              wave: activeArena.wave + 1,
+            });
+          } else {
+            const wonTier = activeArena.tier;
+            setActiveArena(null);
+            sfxEngine.playLevelUp();
+            void updateSlot((s) => completeArenaTournament(s, wonTier));
+          }
+        }}
         isModalOpen={
           Boolean(activeEntity) ||
           Boolean(fishingEntity) ||
@@ -1254,8 +1304,32 @@ export function GameHud({ slot }: GameHudProps) {
           onTriggerMetamorphosis={(fromRace, toRace) =>
             setMetamorphosisCutscene({ fromRace, toRace })
           }
+          onStartArena={(tier) => {
+            const def = ARENA_TIERS.find((t) => t.tier === tier);
+            const fee = getArenaEntryFee(slot, tier);
+            if (!def || slot.inventory.gold < fee) return;
+            void updateSlot((s) => ({
+              ...s,
+              inventory: { ...s.inventory, gold: s.inventory.gold - fee },
+            }));
+            setActiveEntity(null);
+            setActiveArena({ tier, wave: 1, totalWaves: def.waves });
+          }}
         />
       </ModalErrorBoundary>
+
+      {activeArena && (
+        <div className="pointer-events-none fixed inset-x-0 top-3 z-30 flex justify-center">
+          <div className="parchment-surface brass-bezel px-5 py-1.5 text-center shadow-lg">
+            <div className="font-display text-xs font-bold uppercase tracking-wider text-[#8B2635]">
+              War-Pit Arena: {activeArena.tier} &middot; Wave {activeArena.wave}/{activeArena.totalWaves}
+            </div>
+            <div className="font-mono text-[10px] text-[#5C5346]">
+              Gate Locked &middot; Solo Combat (Non-Lethal)
+            </div>
+          </div>
+        </div>
+      )}
 
       {fishingEntity && (
         <FishingMiniGame

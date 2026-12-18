@@ -22,6 +22,7 @@ import { RACIAL_QUEST_BY_ID } from '../../core/data/quests';
 import { RACE_BY_ID } from '../../core/data/races';
 import { SKILL_BY_ID } from '../../core/data/skills';
 import { computeDerivedStats } from '../../core/engine/derivedStats';
+import { getGuildRankInfo } from '../../core/engine/sandboxEngine';
 import {
   formatGold,
   getInventoryWeight,
@@ -536,6 +537,25 @@ export function LedgerDrawers({ activeTab, slot, onClose }: LedgerDrawersProps) 
                     <p className="text-sm italic text-[#5C5346]">
                       {raceName} Lineage
                     </p>
+                    {(() => {
+                      const merit = character.guildMerit ?? 0;
+                      const { current: rankInfo, next: nextRank } =
+                        getGuildRankInfo(merit);
+                      return (
+                        <div className="mt-1 inline-flex items-center gap-2 border border-[#A67C37] bg-[#EAE2D3] px-2 py-0.5 font-mono text-[10px] font-bold text-[#1E1B18]">
+                          <span className="text-[#8B2635]">
+                            Guild Rank {rankInfo.rank}
+                          </span>
+                          <span>&middot;</span>
+                          <span>{merit} Merit</span>
+                          {nextRank && (
+                            <span className="text-[#5C5346]">
+                              (Next {nextRank.rank}: {nextRank.minMerit})
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                   <div className="wax-seal rounded-full border border-[#54121B] px-3 py-1 text-center font-mono text-xs text-[#F4EFE6]">
                     <div className="font-bold">LVL {character.level}</div>

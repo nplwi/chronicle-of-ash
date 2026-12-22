@@ -1,18 +1,22 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  Check,
   Cloud,
   CloudFog,
   CloudRain,
   Coins,
+  Copy,
   Crown,
   Flame,
+  Globe,
   Heart,
   HelpCircle,
   LogOut,
   Map as MapIcon,
   MapPin,
   Menu,
+  MessageSquare,
   Minus,
   Moon,
   Music,
@@ -55,9 +59,29 @@ import type { ArenaTier, CompanionStance, RaceId, SaveSlotData, WeatherType } fr
 import type { WorldEntity } from '../core/world/ashfordMap';
 import type { MonsterArchetype } from '../core/world/monsters';
 import { useSlotManager } from '../store/useSlotManager';
+import { useServerManager } from '../store/useServerManager';
+import {
+  createPresencePublisher,
+  sendEmote,
+  sendServerChatMessage,
+  startRealtimePresence,
+  subscribeServerChat,
+  subscribeServerPlayers,
+  subscribeServerWorldState,
+  syncHostWorldState,
+  type OutboundPresencePayload,
+} from '../core/firebase/realtimeSync';
+import type {
+  EmoteId,
+  OnlinePlayerPresence,
+  PlayerEmote,
+  ServerChatMessage,
+} from '../core/types/server';
 import { LedgerDrawers, type DrawerTab } from './hud/LedgerDrawers';
 import { MobileTouchControls } from './hud/MobileTouchControls';
 import { ModalErrorBoundary } from './hud/ModalErrorBoundary';
+import { QuickEmoteBar } from './hud/QuickEmoteBar';
+import { ServerChatDrawer } from './hud/ServerChatDrawer';
 import { resolveNpcProfile } from '../core/render/npcVisualProfiles';
 import {
   ItemIconCanvas,
@@ -139,7 +163,9 @@ interface GameHudProps {
 
 export function GameHud({ slot }: GameHudProps) {
   const {
+    saveActiveSlot,
     saveAndReturnToSlots,
+    onlineSaveStatus,
     applyOutcome,
     useItem,
     changeZone,
@@ -187,6 +213,25 @@ export function GameHud({ slot }: GameHudProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [portraitHintDismissed, setPortraitHintDismissed] = useState(false);
   const [showControls, setShowControls] = useState(false);
+  const { activeServer, currentUid, leaveActiveServer } = useServerManager();
+  const [remotePlayers, setRemotePlayers] = useState<OnlinePlayerPresence[]>([]);
+  const [chatMessages, setChatMessages] = useState<ServerChatMessage[]>([]);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [unreadChatCount, setUnreadChatCount] = useState(0);
+  const [chatBubbles, setChatBubbles] = useState<
+    Record<string, { text: string; expiresAt: number }>
+  >({});
+  const [emoteMenuOpen, setEmoteMenuOpen] = useState(false);
+  const [localEmote, setLocalEmote] = useState<PlayerEmote | null>(null);
+  const [emoteCooldown, setEmoteCooldown] = useState(false);
+  const [copiedServerId, setCopiedServerId] = useState(false);
+  const publisherRef = useRef<ReturnType<typeof createPresencePublisher> | null>(
+    null
+  );
+  const chatOpenRef = useRef(chatOpen);
+  chatOpenRef.current = chatOpen;
+  const lastSeenMsgIdRef = useRef<string | null>(null);
+  const mountWallTimeRef = useRef<number>(Date.now());
   const [showTouchPad, setShowTouchPad] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return (
@@ -312,6 +357,203 @@ export function GameHud({ slot }: GameHudProps) {
   }, [worldState.currentLocationId, inCombat]);
 
   useEffect(() => {
+    if (!activeServer || !currentUid) {
+      setRemotePlayers([]);
+      setChatMessages([]);
+      setUnreadChatCount(0);
+      setChatBubbles({});
+      publisherRef.current?.dispose();
+      publisherRef.current = null;
+      return;
+    }
+
+    const serverId = activeServer.meta.id;
+    const isHost = currentUid === activeServer.meta.hostUid;
+    mountWallTimeRef.current = Date.now();
+    lastSeenMsgIdRef.current = null;
+
+    const publisher = createPresencePublisher(serverId, currentUid);
+    publisherRef.current = publisher;
+
+    let stopPresence: (() => Promise<void>) | null = null;
+    let cancelled = false;
+
+    void startRealtimePresence(serverId, currentUid, {
+      characterName: character.name,
+      race: character.race,
+      gender: character.gender ?? 'male',
+      appearanceTint: {
+        capeColor: character.capeColor,
+        hairColor: character.hairColor,
+      },
+      level: character.level,
+      zone: worldState.currentLocationId,
+      x: 18 * 32,
+      y: 14 * 32,
+      facing: 'down',
+      state: 'idle',
+    }).then((cleanup) => {
+      if (cancelled) {
+        void cleanup();
+      } else {
+        stopPresence = cleanup;
+      }
+    });
+
+    const unsubPlayers = subscribeServerPlayers(serverId, setRemotePlayers);
+
+    const unsubChat = subscribeServerChat(serverId, (msgs) => {
+      setChatMessages(msgs);
+      if (msgs.length === 0) return;
+      const newest = msgs[msgs.length - 1];
+      if (newest.id !== lastSeenMsgIdRef.current) {
+        const isFresh =
+          lastSeenMsgIdRef.current !== null ||
+          newest.timestamp >= mountWallTimeRef.current - 1500;
+        lastSeenMsgIdRef.current = newest.id;
+        if (isFresh) {
+          setChatBubbles((prev) => ({
+            ...prev,
+            [newest.uid]: {
+              text: newest.text,
+              expiresAt: Date.now() + 4000,
+            },
+          }));
+          if (!chatOpenRef.current && newest.uid !== currentUid) {
+            setUnreadChatCount((c) => c + 1);
+          }
+        }
+      }
+    });
+
+    let unsubWorld = () => {};
+    let hostInterval: ReturnType<typeof setInterval> | null = null;
+
+    if (!isHost) {
+      unsubWorld = subscribeServerWorldState(serverId, (remoteWorld) => {
+        void updateSlot((s) => {
+          const isRemoteBloodMoon = Boolean(remoteWorld.bloodMoon);
+          const hasBloodMoon = s.worldState.activeEvent?.kind === 'blood_moon';
+          const sameTime =
+            s.worldState.day === remoteWorld.day &&
+            s.worldState.hour === remoteWorld.hour &&
+            s.worldState.weather === remoteWorld.weather &&
+            hasBloodMoon === isRemoteBloodMoon;
+          if (sameTime) return s;
+
+          return {
+            ...s,
+            worldState: {
+              ...s.worldState,
+              day: remoteWorld.day ?? s.worldState.day,
+              hour: remoteWorld.hour ?? s.worldState.hour,
+              weather:
+                (remoteWorld.weather as WeatherType) ?? s.worldState.weather,
+              activeEvent: isRemoteBloodMoon
+                ? {
+                    id: 'server-blood-moon',
+                    kind: 'blood_moon',
+                    title: 'Blood Moon',
+                    description: 'Crimson light empowers creatures of the night.',
+                    startDay: remoteWorld.day ?? s.worldState.day,
+                    endDay: (remoteWorld.day ?? s.worldState.day) + 1,
+                  }
+                : s.worldState.activeEvent?.kind === 'blood_moon'
+                  ? null
+                  : s.worldState.activeEvent,
+            },
+          };
+        });
+      });
+    } else {
+      const pushHostWorld = () => {
+        const latest = useSlotManager.getState().activeSlot;
+        if (!latest) return;
+        const ws = latest.worldState;
+        void syncHostWorldState(serverId, {
+          day: ws.day,
+          hour: ws.hour,
+          minute: 0,
+          weather: ws.weather,
+          bloodMoon: ws.activeEvent?.kind === 'blood_moon',
+          activeWorldEvent: ws.activeEvent?.title ?? null,
+        });
+      };
+      pushHostWorld();
+      hostInterval = setInterval(pushHostWorld, 5000);
+    }
+
+    return () => {
+      cancelled = true;
+      publisher.dispose();
+      publisherRef.current = null;
+      unsubPlayers();
+      unsubChat();
+      unsubWorld();
+      if (hostInterval !== null) clearInterval(hostInterval);
+      if (stopPresence) void stopPresence();
+    };
+  }, [activeServer?.meta.id, activeServer?.meta.hostUid, currentUid]);
+
+  useEffect(() => {
+    if (!activeServer || !currentUid) return;
+    if (currentUid !== activeServer.meta.hostUid) return;
+    void syncHostWorldState(activeServer.meta.id, {
+      day: worldState.day,
+      hour: worldState.hour,
+      minute: 0,
+      weather: worldState.weather,
+      bloodMoon: worldState.activeEvent?.kind === 'blood_moon',
+      activeWorldEvent: worldState.activeEvent?.title ?? null,
+    });
+  }, [
+    activeServer,
+    currentUid,
+    worldState.day,
+    worldState.hour,
+    worldState.weather,
+    worldState.activeEvent?.kind,
+  ]);
+
+  const handleExitToMenu = async () => {
+    if (activeServer) {
+      await saveActiveSlot();
+      await leaveActiveServer();
+    }
+    await saveAndReturnToSlots();
+  };
+
+  useEffect(() => {
+    if (!activeServer) return;
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        void saveActiveSlot();
+      }
+    };
+    const onBeforeUnload = () => {
+      void saveActiveSlot();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('beforeunload', onBeforeUnload);
+    };
+  }, [activeServer?.meta.id, saveActiveSlot]);
+
+  const handleSelectEmote = async (emoteId: EmoteId) => {
+    if (!activeServer || !currentUid || emoteCooldown) return;
+    setEmoteMenuOpen(false);
+    const sent = await sendEmote(activeServer.meta.id, currentUid, emoteId);
+    if (sent) {
+      setLocalEmote(sent);
+      sfxEngine.playCoin();
+      setEmoteCooldown(true);
+      setTimeout(() => setEmoteCooldown(false), 1500);
+    }
+  };
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (
@@ -326,12 +568,16 @@ export function GameHud({ slot }: GameHudProps) {
         e.preventDefault();
         if (activeEntity) {
           setActiveEntity(null);
+        } else if (emoteMenuOpen) {
+          setEmoteMenuOpen(false);
+        } else if (chatOpen) {
+          setChatOpen(false);
         } else if (mapOpen) {
           setMapOpen(false);
         } else if (drawerTab) {
           setDrawerTab(null);
         } else {
-          void saveAndReturnToSlots();
+          void handleExitToMenu();
         }
         return;
       }
@@ -354,12 +600,15 @@ export function GameHud({ slot }: GameHudProps) {
         e.preventDefault();
         setDrawerTab(null);
         setMapOpen((prev) => !prev);
+      } else if ((key === 't' || key === 'g') && activeServer) {
+        e.preventDefault();
+        setEmoteMenuOpen((prev) => !prev);
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeEntity, drawerTab, mapOpen, saveAndReturnToSlots]);
+  }, [activeEntity, chatOpen, emoteMenuOpen, drawerTab, mapOpen, activeServer]);
 
   const handleStrikeEntity = (entity: WorldEntity) => {
     if (character.vitals.stamina < 4) return;
@@ -619,7 +868,20 @@ export function GameHud({ slot }: GameHudProps) {
         estateReturnZone={slot.property?.estateReturnZone}
         estateOwned={Boolean(slot.property?.estateOwned || slot.property?.chestUnlocked)}
         playerName={character.name}
+        characterLevel={character.level}
+        gender={character.gender}
         activeTitle={character.activeTitle}
+        currentUid={currentUid}
+        remotePlayers={activeServer ? remotePlayers : undefined}
+        chatBubbles={activeServer ? chatBubbles : undefined}
+        localEmote={activeServer ? localEmote : null}
+        onPublishPresence={
+          activeServer
+            ? (payload: OutboundPresencePayload) => {
+                publisherRef.current?.publish(payload);
+              }
+            : undefined
+        }
         virtualMoveRef={virtualMoveRef}
         activeArena={activeArena}
         onArenaWaveClear={() => {
@@ -1131,8 +1393,120 @@ export function GameHud({ slot }: GameHudProps) {
         </div>
 
         {/* Relocated Compact Menu, Audio & Save Toolbar */}
+        {activeServer && (
+          <div className="brass-bezel flex flex-wrap items-center gap-2 bg-[#241810]/95 px-2.5 py-1 text-[11px] text-[#F4EFE6]">
+            <Globe className="h-3.5 w-3.5 text-[#C99E4C]" />
+            <span className="font-display font-bold text-[#F4EFE6]">
+              {activeServer.meta.name}
+            </span>
+            <span className="font-mono text-[10px] text-[#87C38F]">
+              &bull; {Math.max(1, remotePlayers.filter((p) => p.online).length)} Online
+            </span>
+            {onlineSaveStatus !== 'idle' && (
+              <span
+                title={
+                  onlineSaveStatus === 'error'
+                    ? 'Offline — changes cached locally and will sync when reconnected'
+                    : 'Cloud character progress sync'
+                }
+                className={`inline-flex items-center gap-1 font-mono text-[10px] ${
+                  onlineSaveStatus === 'saving'
+                    ? 'text-[#F7D046]'
+                    : onlineSaveStatus === 'error'
+                      ? 'text-[#E5484D]'
+                      : 'text-[#C8BFA8]'
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    onlineSaveStatus === 'saving'
+                      ? 'animate-pulse bg-[#F7D046]'
+                      : onlineSaveStatus === 'error'
+                        ? 'bg-[#E5484D]'
+                        : 'bg-[#63C76A]'
+                  }`}
+                />
+                <span>
+                  {onlineSaveStatus === 'saving'
+                    ? 'Saving...'
+                    : onlineSaveStatus === 'error'
+                      ? 'Sync Error'
+                      : 'Saved'}
+                </span>
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(activeServer.meta.id);
+                  setCopiedServerId(true);
+                  setTimeout(() => setCopiedServerId(false), 1600);
+                } catch {
+                  // ignore
+                }
+              }}
+              title={`Copy Server ID (${activeServer.meta.id})`}
+              className="inline-flex items-center gap-1 border border-[#7A5C29] bg-[#1E1915] px-1.5 py-0.5 font-mono text-[10px] text-[#C99E4C] hover:bg-[#2F241B]"
+            >
+              <span>{activeServer.meta.id}</span>
+              {copiedServerId ? (
+                <Check className="h-2.5 w-2.5 text-[#87C38F]" />
+              ) : (
+                <Copy className="h-2.5 w-2.5" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleExitToMenu()}
+              title="Leave Server"
+              className="inline-flex items-center gap-1 border border-[#8B2635] bg-[#3D141C] px-1.5 py-0.5 font-mono text-[10px] text-[#F4EFE6] hover:bg-[#571D28]"
+            >
+              <LogOut className="h-2.5 w-2.5" />
+              <span className="hidden sm:inline">Leave</span>
+            </button>
+          </div>
+        )}
+
         {isMobileViewport ? (
           <div className="relative flex items-center gap-1">
+            {activeServer && (
+              <>
+                <QuickEmoteBar
+                  compact
+                  isOpen={emoteMenuOpen}
+                  cooldownActive={emoteCooldown}
+                  onToggle={() => {
+                    setMobileMenuOpen(false);
+                    setEmoteMenuOpen((p) => !p);
+                  }}
+                  onSelectEmote={(id) => void handleSelectEmote(id)}
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    setEmoteMenuOpen(false);
+                    setChatOpen((prev) => {
+                      const next = !prev;
+                      if (next) setUnreadChatCount(0);
+                      return next;
+                    });
+                  }}
+                  className={`keycap-iron relative inline-flex items-center gap-1 px-2 py-1 font-display text-[10px] font-semibold ${
+                    chatOpen ? 'border-[#C99E4C] text-[#C99E4C]' : 'text-[#EAE2D3]'
+                  }`}
+                >
+                  <MessageSquare className="h-3 w-3 text-[#C99E4C]" />
+                  <span>Chat</span>
+                  {unreadChatCount > 0 && (
+                    <span className="rounded-full bg-[#8B2635] px-1 font-mono text-[9px] font-bold text-[#F4EFE6]">
+                      {unreadChatCount}
+                    </span>
+                  )}
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -1221,17 +1595,49 @@ export function GameHud({ slot }: GameHudProps) {
                   disabled={isLoading}
                   onClick={() => {
                     setMobileMenuOpen(false);
-                    void saveAndReturnToSlots();
+                    void handleExitToMenu();
                   }}
                   className="border border-[#54121B] bg-[#8B2635] px-2.5 py-1.5 text-left font-display text-[11px] font-bold text-[#F4EFE6]"
                 >
-                  Save &amp; Exit
+                  {activeServer ? 'Leave Server' : 'Save & Exit'}
                 </button>
               </div>
             )}
           </div>
         ) : (
         <div className="flex flex-wrap items-center justify-end gap-1">
+          {activeServer && (
+            <>
+              <QuickEmoteBar
+                isOpen={emoteMenuOpen}
+                cooldownActive={emoteCooldown}
+                onToggle={() => setEmoteMenuOpen((p) => !p)}
+                onSelectEmote={(id) => void handleSelectEmote(id)}
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  setEmoteMenuOpen(false);
+                  setChatOpen((prev) => {
+                    const next = !prev;
+                    if (next) setUnreadChatCount(0);
+                    return next;
+                  });
+                }}
+                className={`keycap-iron relative inline-flex items-center gap-1 px-2 py-1 font-display text-[10px] font-semibold ${
+                  chatOpen ? 'border-[#C99E4C] text-[#C99E4C]' : 'text-[#EAE2D3]'
+                }`}
+              >
+                <MessageSquare className="h-3 w-3 text-[#C99E4C]" />
+                <span>Chat</span>
+                {unreadChatCount > 0 && (
+                  <span className="ml-0.5 rounded-full bg-[#8B2635] px-1.5 font-mono text-[9px] font-bold text-[#F4EFE6]">
+                    {unreadChatCount}
+                  </span>
+                )}
+              </button>
+            </>
+          )}
           <button
             type="button"
             onClick={() => setShowTouchPad((prev) => !prev)}
@@ -1313,12 +1719,12 @@ export function GameHud({ slot }: GameHudProps) {
 
           <button
             type="button"
-            onClick={saveAndReturnToSlots}
+            onClick={() => void handleExitToMenu()}
             disabled={isLoading}
             className="keycap-iron inline-flex items-center gap-1 px-2 py-1 font-display text-[10px] font-semibold text-[#F4EFE6] disabled:opacity-50"
           >
             <LogOut className="h-3 w-3 text-[#8B2635]" />
-            <span>[ESC] Save</span>
+            <span>{activeServer ? '[ESC] Leave' : '[ESC] Save'}</span>
           </button>
         </div>
         )}
@@ -1958,6 +2364,24 @@ export function GameHud({ slot }: GameHudProps) {
           onClose={() => setMapOpen(false)}
         />
       </ModalErrorBoundary>
+
+      {activeServer && (
+        <ServerChatDrawer
+          isOpen={chatOpen}
+          onClose={() => setChatOpen(false)}
+          messages={chatMessages}
+          currentUid={currentUid}
+          onSendMessage={async (text) => {
+            if (!currentUid) return;
+            await sendServerChatMessage(
+              activeServer.meta.id,
+              currentUid,
+              character.name,
+              text
+            );
+          }}
+        />
+      )}
     </div>
   );
 }

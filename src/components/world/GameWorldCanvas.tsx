@@ -8,9 +8,15 @@ import {
   generateDungeonFloor,
   type DartEmitter,
 } from '../../core/engine/dungeonEngine';
+import type { OutboundPresencePayload } from '../../core/firebase/realtimeSync';
+import type {
+  OnlinePlayerPresence,
+  PlayerEmote,
+} from '../../core/types/server';
 import type {
   ArenaTier,
   BountyContract,
+  CharacterGender,
   CharacterSkill,
   CompanionRole,
   CompanionState,
@@ -177,7 +183,14 @@ interface GameWorldCanvasProps {
   estateReturnZone?: { zoneId: string; tx: number; ty: number } | null;
   estateOwned?: boolean;
   playerName?: string;
+  characterLevel?: number;
+  gender?: CharacterGender;
   activeTitle?: string | null;
+  currentUid?: string | null;
+  remotePlayers?: OnlinePlayerPresence[];
+  chatBubbles?: Record<string, { text: string; expiresAt: number }>;
+  localEmote?: PlayerEmote | null;
+  onPublishPresence?: (payload: OutboundPresencePayload) => void;
   virtualMoveRef?: MutableRefObject<{ x: number; y: number }>;
   activeArena?: { tier: ArenaTier; wave: number; totalWaves: number } | null;
   onArenaWaveClear?: () => void;
@@ -439,6 +452,95 @@ function canStandAt(
   return true;
 }
 
+function drawEmoteBubble(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  emote: PlayerEmote
+) {
+  const age = Date.now() - emote.timestamp;
+  if (age < 0 || age >= 3000) return;
+
+  const alpha = age > 2500 ? Math.max(0, (3000 - age) / 500) : 1;
+  const popOffset =
+    age < 220 ? Math.sin((age / 220) * Math.PI) * -4 : Math.sin(age / 260) * 1;
+  const bx = Math.round(x);
+  const by = Math.round(y + popOffset);
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+
+  // Parchment & Brass Bubble
+  ctx.fillStyle = '#1E160F';
+  ctx.fillRect(bx - 11, by - 10, 22, 18);
+  ctx.fillStyle = '#F4EFE6';
+  ctx.fillRect(bx - 10, by - 9, 20, 16);
+  ctx.strokeStyle = '#A67C37';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(bx - 9.5, by - 8.5, 19, 15);
+  // Small pointer triangle
+  ctx.fillStyle = '#F4EFE6';
+  ctx.fillRect(bx - 2, by + 7, 4, 2);
+  ctx.fillStyle = '#1E160F';
+  ctx.fillRect(bx - 1, by + 9, 2, 1);
+
+  // Crisp pixel/vector icon inside bubble
+  if (emote.id === 'wave') {
+    // Waving golden-tan hand
+    ctx.fillStyle = '#D99B66';
+    ctx.fillRect(bx - 3, by - 4, 6, 7);
+    ctx.fillRect(bx - 4, by - 6, 2, 4);
+    ctx.fillRect(bx - 1, by - 7, 2, 4);
+    ctx.fillRect(bx + 2, by - 6, 2, 4);
+    ctx.fillStyle = '#8B2635';
+    ctx.fillRect(bx - 3, by + 2, 6, 2);
+  } else if (emote.id === 'attack') {
+    // Crossed crimson/steel swords
+    ctx.strokeStyle = '#8B2635';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(bx - 5, by + 4);
+    ctx.lineTo(bx + 5, by - 6);
+    ctx.moveTo(bx + 5, by + 4);
+    ctx.lineTo(bx - 5, by - 6);
+    ctx.stroke();
+    ctx.fillStyle = '#C99E4C';
+    ctx.fillRect(bx - 5, by + 2, 2, 2);
+    ctx.fillRect(bx + 3, by + 2, 2, 2);
+  } else if (emote.id === 'follow') {
+    // Beckoning pennant flag
+    ctx.fillStyle = '#5E3D25';
+    ctx.fillRect(bx - 4, by - 6, 2, 11);
+    ctx.fillStyle = '#3A5A40';
+    ctx.fillRect(bx - 2, by - 6, 7, 5);
+    ctx.fillStyle = '#F7D046';
+    ctx.fillRect(bx + 2, by - 5, 2, 2);
+  } else if (emote.id === 'warning') {
+    // Amber/crimson exclamation triangle
+    ctx.fillStyle = '#D96B27';
+    ctx.beginPath();
+    ctx.moveTo(bx, by - 7);
+    ctx.lineTo(bx + 6, by + 4);
+    ctx.lineTo(bx - 6, by + 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#1E160F';
+    ctx.fillRect(bx - 1, by - 3, 2, 4);
+    ctx.fillRect(bx - 1, by + 2, 2, 1);
+  } else {
+    // GG Golden Crown
+    ctx.fillStyle = '#C99E4C';
+    ctx.fillRect(bx - 6, by - 1, 12, 5);
+    ctx.fillRect(bx - 6, by - 5, 2, 4);
+    ctx.fillRect(bx - 1, by - 6, 2, 5);
+    ctx.fillRect(bx + 4, by - 5, 2, 4);
+    ctx.fillStyle = '#8B2635';
+    ctx.fillRect(bx - 1, by + 1, 2, 2);
+  }
+
+  ctx.restore();
+}
+
 export function findNearestWalkableTile(
   zone: ZoneDefinition,
   x: number,
@@ -530,7 +632,14 @@ export function GameWorldCanvas({
   estateReturnZone,
   estateOwned,
   playerName,
+  characterLevel,
+  gender,
   activeTitle,
+  currentUid,
+  remotePlayers,
+  chatBubbles,
+  localEmote,
+  onPublishPresence,
   virtualMoveRef,
   activeArena,
   onArenaWaveClear,
@@ -553,6 +662,21 @@ export function GameWorldCanvas({
   dungeonState,
 }: GameWorldCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const seenEmotesRef = useRef<Map<string, number>>(new Map());
+  const remoteLerpRef = useRef<
+    Map<string, { x: number; y: number; lastRace: string; attackTimer: number }>
+  >(new Map());
+  const ritualBurstsRef = useRef<
+    Array<{
+      x: number;
+      y: number;
+      vx: number;
+      vy: number;
+      life: number;
+      maxLife: number;
+      color: string;
+    }>
+  >([]);
   const [viewport, setViewport] = useState(() => ({
     w: Math.max(320, Math.ceil(window.innerWidth / PIXEL_SCALE)),
     h: Math.max(240, Math.ceil(window.innerHeight / PIXEL_SCALE)),
@@ -664,7 +788,14 @@ export function GameWorldCanvas({
     estateReturnZone,
     estateOwned,
     playerName,
+    characterLevel,
+    gender,
     activeTitle,
+    currentUid,
+    remotePlayers,
+    chatBubbles,
+    localEmote,
+    onPublishPresence,
     virtualMoveRef,
     activeArena,
     onArenaWaveClear,
@@ -722,7 +853,14 @@ export function GameWorldCanvas({
     estateReturnZone,
     estateOwned,
     playerName,
+    characterLevel,
+    gender,
     activeTitle,
+    currentUid,
+    remotePlayers,
+    chatBubbles,
+    localEmote,
+    onPublishPresence,
     virtualMoveRef,
     activeArena,
     onArenaWaveClear,
@@ -1539,6 +1677,29 @@ export function GameWorldCanvas({
 
       if (p.isModalOpen) {
         st.keys.clear();
+      }
+
+      if (p.onPublishPresence) {
+        p.onPublishPresence({
+          characterName: p.playerName || 'Traveler',
+          race: p.race,
+          gender: p.gender ?? 'male',
+          appearanceTint: {
+            capeColor: p.capeColor,
+            hairColor: p.hairColor,
+          },
+          level: p.characterLevel ?? 1,
+          zone: st.zoneId,
+          x: st.x,
+          y: st.y,
+          facing: st.facing,
+          state:
+            st.swingTimer > 0
+              ? 'attack'
+              : st.isMoving
+                ? 'walk'
+                : 'idle',
+        });
       }
 
       if (st.trapCooldown > 0) {
@@ -2478,6 +2639,14 @@ export function GameWorldCanvas({
           | { kind: 'companion'; y: number; actor: CompanionActor; comp: CompanionState }
           | { kind: 'estate_spouse'; y: number; x: number; name: string; role: CompanionRole }
           | { kind: 'pet'; y: number; petId: PetId; x: number }
+          | {
+              kind: 'remote_player';
+              y: number;
+              rp: OnlinePlayerPresence;
+              rx: number;
+              ry: number;
+              attackProgress: number;
+            }
           | { kind: 'player'; y: number };
 
         const ySortedTiles: Renderable[] = [];
@@ -2621,6 +2790,76 @@ export function GameWorldCanvas({
                 },
               ]
             : []),
+          ...(() => {
+            const list = p.remotePlayers ?? [];
+            const visible = list.filter(
+              (rp) =>
+                rp.uid !== p.currentUid &&
+                rp.online &&
+                (rp.zone || rp.zoneId) === st.zoneId
+            );
+            const activeIds = new Set(visible.map((v) => v.uid));
+            for (const existingUid of Array.from(remoteLerpRef.current.keys())) {
+              if (!activeIds.has(existingUid)) {
+                remoteLerpRef.current.delete(existingUid);
+              }
+            }
+            const lerpAlpha = Math.min(1, dt * 12);
+            return visible.map((rp) => {
+              let entry = remoteLerpRef.current.get(rp.uid);
+              if (!entry) {
+                entry = {
+                  x: rp.x,
+                  y: rp.y,
+                  lastRace: String(rp.race || 'human'),
+                  attackTimer: 0,
+                };
+                remoteLerpRef.current.set(rp.uid, entry);
+              } else {
+                entry.x += (rp.x - entry.x) * lerpAlpha;
+                entry.y += (rp.y - entry.y) * lerpAlpha;
+              }
+              if (entry.lastRace !== String(rp.race)) {
+                entry.lastRace = String(rp.race);
+                for (let b = 0; b < 18; b++) {
+                  const ang = (Math.PI * 2 * b) / 18;
+                  const spd = 24 + Math.random() * 44;
+                  ritualBurstsRef.current.push({
+                    x: entry.x,
+                    y: entry.y - 8,
+                    vx: Math.cos(ang) * spd,
+                    vy: Math.sin(ang) * spd - 14,
+                    life: 0.9,
+                    maxLife: 0.9,
+                    color: b % 2 === 0 ? '#F7D046' : '#C084FC',
+                  });
+                }
+              }
+              if (rp.state === 'attack') {
+                entry.attackTimer = (entry.attackTimer + dt * 4) % 1;
+              } else {
+                entry.attackTimer = 0;
+              }
+              if (rp.emote && rp.emote.timestamp) {
+                const age = Date.now() - rp.emote.timestamp;
+                const prevTs = seenEmotesRef.current.get(rp.uid) ?? 0;
+                if (rp.emote.timestamp > prevTs && age >= 0 && age < 3000) {
+                  seenEmotesRef.current.set(rp.uid, rp.emote.timestamp);
+                  sfxEngine.playCoin();
+                } else if (rp.emote.timestamp > prevTs) {
+                  seenEmotesRef.current.set(rp.uid, rp.emote.timestamp);
+                }
+              }
+              return {
+                kind: 'remote_player' as const,
+                y: entry.y,
+                rp,
+                rx: entry.x,
+                ry: entry.y,
+                attackProgress: rp.state === 'attack' ? entry.attackTimer : 0,
+              };
+            });
+          })(),
           { kind: 'player' as const, y: st.y },
         ];
         renderables.sort((a, b) => a.y - b.y);
@@ -2858,7 +3097,7 @@ export function GameWorldCanvas({
               timeMs: now,
               showOverlay: true,
             });
-          } else {
+          } else if (item.kind === 'player') {
             // Subtle Underfoot Protagonist Ring (glows royal gold under Homeland Blessing)
             ctx.save();
             if (p.derivedStats.hasHomelandBlessing) {
@@ -2910,7 +3149,103 @@ export function GameWorldCanvas({
               ctx.fillText(p.activeTitle, st.x, st.y - st.z - 29);
               ctx.restore();
             }
+            const localBubble = p.currentUid
+              ? p.chatBubbles?.[p.currentUid]
+              : undefined;
+            if (localBubble && localBubble.expiresAt > Date.now()) {
+              ctx.save();
+              ctx.font = 'bold 8px sans-serif';
+              ctx.textAlign = 'center';
+              const msg =
+                localBubble.text.length > 34
+                  ? `${localBubble.text.slice(0, 32)}…`
+                  : localBubble.text;
+              const bw = Math.min(130, ctx.measureText(msg).width + 10);
+              const by = st.y - st.z - (p.activeTitle ? 51 : 40);
+              ctx.fillStyle = 'rgba(244, 239, 230, 0.94)';
+              ctx.fillRect(st.x - bw / 2, by, bw, 12);
+              ctx.strokeStyle = '#7A5C29';
+              ctx.lineWidth = 1;
+              ctx.strokeRect(st.x - bw / 2, by, bw, 12);
+              ctx.fillStyle = '#1E1B18';
+              ctx.fillText(msg, st.x, by + 9);
+              ctx.restore();
+            }
+            if (p.localEmote && Date.now() - p.localEmote.timestamp < 3000) {
+              drawEmoteBubble(
+                ctx,
+                st.x,
+                st.y - st.z - (p.activeTitle ? 58 : 48),
+                p.localEmote
+              );
+            }
+          } else if (item.kind === 'remote_player') {
+            const { rp, rx, ry, attackProgress: rpAtk } = item;
+            drawPlayer(
+              ctx,
+              {
+                x: rx,
+                y: ry,
+                z: 0,
+                facing: rp.facing || 'down',
+                isMoving: rp.state === 'walk',
+                race: (rp.race as RaceId) || 'human',
+                attackProgress: rpAtk,
+                equippedTool: 'sword',
+                bodyArmorTier: 'iron',
+                hasShield: false,
+                isHero: true,
+                capeColor: rp.appearanceTint?.capeColor,
+                hairColor: rp.appearanceTint?.hairColor,
+              },
+              now
+            );
+            const label = `${rp.characterName || rp.name || 'Traveler'} • Lv.${rp.level ?? 1}`;
+            ctx.save();
+            ctx.font = 'bold 8px monospace';
+            ctx.textAlign = 'center';
+            const nw = ctx.measureText(label).width + 8;
+            ctx.fillStyle = 'rgba(20, 15, 12, 0.78)';
+            ctx.fillRect(rx - nw / 2, ry - 36, nw, 10);
+            ctx.fillStyle = '#EAE2D3';
+            ctx.fillText(label, rx, ry - 28);
+            const bubble = p.chatBubbles?.[rp.uid];
+            if (bubble && bubble.expiresAt > Date.now()) {
+              ctx.font = 'bold 8px sans-serif';
+              const msg =
+                bubble.text.length > 34
+                  ? `${bubble.text.slice(0, 32)}…`
+                  : bubble.text;
+              const bw = Math.min(130, ctx.measureText(msg).width + 10);
+              const by = ry - 50;
+              ctx.fillStyle = 'rgba(244, 239, 230, 0.94)';
+              ctx.fillRect(rx - bw / 2, by, bw, 12);
+              ctx.strokeStyle = '#7A5C29';
+              ctx.lineWidth = 1;
+              ctx.strokeRect(rx - bw / 2, by, bw, 12);
+              ctx.fillStyle = '#1E1B18';
+              ctx.fillText(msg, rx, by + 9);
+            }
+            if (rp.emote && Date.now() - rp.emote.timestamp < 3000) {
+              drawEmoteBubble(ctx, rx, ry - 54, rp.emote);
+            }
+            ctx.restore();
           }
+        }
+
+        if (ritualBurstsRef.current.length > 0) {
+          ritualBurstsRef.current = ritualBurstsRef.current.filter((pt) => {
+            pt.life -= dt;
+            if (pt.life <= 0) return false;
+            pt.x += pt.vx * dt;
+            pt.y += pt.vy * dt;
+            ctx.save();
+            ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
+            ctx.fillStyle = pt.color;
+            ctx.fillRect(Math.round(pt.x), Math.round(pt.y), 2, 2);
+            ctx.restore();
+            return true;
+          });
         }
 
         for (const loot of st.groundLoots) {

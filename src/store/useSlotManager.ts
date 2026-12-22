@@ -28,6 +28,11 @@ import {
   type WorldOutcomeInput,
 } from '../core/engine/worldActions';
 import {
+  createOnlineAutoSaver,
+  hydrateOnlineSave,
+  type OnlineSaveStatus,
+} from '../core/firebase/onlineSave';
+import {
   createInitialSaveSlot,
   type LegacyLineageInput,
 } from '../core/factories/createSaveSlot';
@@ -100,11 +105,14 @@ export interface SlotManagerState {
   slots: Record<SlotId, SaveSlotData | null>;
   activeSlotId: SlotId | null;
   activeSlot: SaveSlotData | null;
+  onlineContext: { serverId: string; uid: string } | null;
+  onlineSaveStatus: OnlineSaveStatus;
   compendium: CompendiumData;
   achievementToasts: AchievementDef[];
   multiTabWarning: boolean;
 
   initialize: () => Promise<void>;
+  loadOnlineSlot: (slot: SaveSlotData, serverId: string, uid: string) => void;
   dismissAchievementToast: (id: AchievementId) => void;
   dismissMultiTabWarning: () => void;
   createSlot: (
@@ -283,8 +291,26 @@ function buildHallOfFameEntry(
 }
 
 export const useSlotManager = create<SlotManagerState>((setState, getState) => {
-  const persistSlot = (slotId: SlotId) =>
-    enqueueDbWrite(async () => {
+  let onlineAutoSaver: ReturnType<typeof createOnlineAutoSaver> | null = null;
+
+  const persistSlot = (slotId: SlotId) => {
+    const ctx = getState().onlineContext;
+    if (ctx) {
+      const latestOnline = getState().activeSlot;
+      if (latestOnline) {
+        try {
+          localStorage.setItem(
+            `coa_online_char_${ctx.serverId}_${ctx.uid}`,
+            JSON.stringify(latestOnline)
+          );
+        } catch {
+          // ignore quota errors
+        }
+        onlineAutoSaver?.scheduleSave(latestOnline);
+      }
+      return Promise.resolve();
+    }
+    return enqueueDbWrite(async () => {
       const latest = getState().slots[slotId];
       if (latest) {
         await set(slotStorageKey(slotId), latest);
@@ -293,6 +319,15 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => {
       }
       broadcastSaveEvent(slotId);
     });
+  };
+
+  const withUpdatedSlot = (
+    state: SlotManagerState,
+    updated: SaveSlotData
+  ): Record<SlotId, SaveSlotData | null> =>
+    state.onlineContext
+      ? state.slots
+      : { ...state.slots, [updated.slotId]: updated };
 
   const persistCompendium = () =>
     enqueueDbWrite(async () => {
@@ -311,6 +346,8 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => {
   },
   activeSlotId: null,
   activeSlot: null,
+  onlineContext: null,
+  onlineSaveStatus: 'idle',
   compendium: DEFAULT_COMPENDIUM,
   achievementToasts: [],
   multiTabWarning: false,
@@ -497,8 +534,23 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => {
     }
   },
 
+  loadOnlineSlot: (slot, serverId, uid) => {
+    onlineAutoSaver?.dispose();
+    onlineAutoSaver = createOnlineAutoSaver(serverId, uid, (status) => {
+      setState({ onlineSaveStatus: status });
+    });
+    const hydrated = hydrateOnlineSave(slot);
+    setState({
+      onlineContext: { serverId, uid },
+      onlineSaveStatus: 'saved',
+      activeSlotId: null,
+      activeSlot: hydrated,
+      error: null,
+    });
+  },
+
   saveActiveSlot: async () => {
-    const { activeSlot } = getState();
+    const { activeSlot, onlineContext } = getState();
     if (!activeSlot) return;
 
     const updated: SaveSlotData = {
@@ -508,11 +560,20 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => {
 
     setState((state) => ({
       activeSlot: updated,
-      slots: {
-        ...state.slots,
-        [updated.slotId]: updated,
-      },
+      slots: withUpdatedSlot(state, updated),
     }));
+    if (onlineContext) {
+      try {
+        localStorage.setItem(
+          `coa_online_char_${onlineContext.serverId}_${onlineContext.uid}`,
+          JSON.stringify(updated)
+        );
+      } catch {
+        // ignore quota errors
+      }
+      await onlineAutoSaver?.flushNow(updated);
+      return;
+    }
     await persistSlot(updated.slotId);
   },
 
@@ -520,10 +581,14 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => {
     setState({ isLoading: true, error: null });
     try {
       await getState().saveActiveSlot();
+      onlineAutoSaver?.dispose();
+      onlineAutoSaver = null;
       setState({
         isLoading: false,
         activeSlotId: null,
         activeSlot: null,
+        onlineContext: null,
+        onlineSaveStatus: 'idle',
       });
     } catch (err) {
       setState({
@@ -804,7 +869,7 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => {
     }
     setState((state) => ({
       activeSlot: updated,
-      slots: { ...state.slots, [updated.slotId]: updated },
+      slots: withUpdatedSlot(state, updated),
       compendium: nextCompendium,
       achievementToasts:
         newlyUnlocked.length > 0
@@ -823,7 +888,7 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => {
     const updated = allocateStatPoint(activeSlot, statKey);
     setState((state) => ({
       activeSlot: updated,
-      slots: { ...state.slots, [updated.slotId]: updated },
+      slots: withUpdatedSlot(state, updated),
     }));
     await persistSlot(updated.slotId);
   },
@@ -834,7 +899,7 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => {
     const updated = setActiveTitle(activeSlot, title);
     setState((state) => ({
       activeSlot: updated,
-      slots: { ...state.slots, [updated.slotId]: updated },
+      slots: withUpdatedSlot(state, updated),
     }));
     await persistSlot(updated.slotId);
   },
@@ -845,7 +910,7 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => {
     const updated = equipInventoryItem(activeSlot, itemId);
     setState((state) => ({
       activeSlot: updated,
-      slots: { ...state.slots, [updated.slotId]: updated },
+      slots: withUpdatedSlot(state, updated),
     }));
     await persistSlot(updated.slotId);
   },
@@ -856,7 +921,7 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => {
     const updated = unequipSlot(activeSlot, equipSlot);
     setState((state) => ({
       activeSlot: updated,
-      slots: { ...state.slots, [updated.slotId]: updated },
+      slots: withUpdatedSlot(state, updated),
     }));
     await persistSlot(updated.slotId);
   },
@@ -867,7 +932,7 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => {
     const updated = useInventoryItem(activeSlot, itemId);
     setState((state) => ({
       activeSlot: updated,
-      slots: { ...state.slots, [updated.slotId]: updated },
+      slots: withUpdatedSlot(state, updated),
     }));
     await persistSlot(updated.slotId);
   },
@@ -878,7 +943,7 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => {
     const updated = dropInventoryItem(activeSlot, itemId);
     setState((state) => ({
       activeSlot: updated,
-      slots: { ...state.slots, [updated.slotId]: updated },
+      slots: withUpdatedSlot(state, updated),
     }));
     await persistSlot(updated.slotId);
   },
@@ -889,7 +954,7 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => {
     const updated = sellInventoryItem(activeSlot, itemId, quantity);
     setState((state) => ({
       activeSlot: updated,
-      slots: { ...state.slots, [updated.slotId]: updated },
+      slots: withUpdatedSlot(state, updated),
     }));
     await persistSlot(updated.slotId);
   },
@@ -900,7 +965,7 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => {
     const updated = upgradeSkillPoint(activeSlot, skillId);
     setState((state) => ({
       activeSlot: updated,
-      slots: { ...state.slots, [updated.slotId]: updated },
+      slots: withUpdatedSlot(state, updated),
     }));
     await persistSlot(updated.slotId);
   },
@@ -929,7 +994,7 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => {
     };
     setState((state) => ({
       activeSlot: updated,
-      slots: { ...state.slots, [updated.slotId]: updated },
+      slots: withUpdatedSlot(state, updated),
     }));
     await persistSlot(updated.slotId);
   },
@@ -983,7 +1048,7 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => {
 
     setState((state) => ({
       activeSlot: updated,
-      slots: { ...state.slots, [updated.slotId]: updated },
+      slots: withUpdatedSlot(state, updated),
       compendium: nextCompendium,
       achievementToasts:
         newlyUnlocked.length > 0
@@ -1039,7 +1104,7 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => {
     const updated = applyPlayerDefeat(activeSlot);
     setState((state) => ({
       activeSlot: updated,
-      slots: { ...state.slots, [updated.slotId]: updated },
+      slots: withUpdatedSlot(state, updated),
     }));
     await persistSlot(updated.slotId);
   },
@@ -1106,7 +1171,7 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => {
 
     setState((state) => ({
       activeSlot: updated,
-      slots: { ...state.slots, [updated.slotId]: updated },
+      slots: withUpdatedSlot(state, updated),
       compendium: nextCompendium,
       achievementToasts:
         newlyUnlocked.length > 0
@@ -1202,7 +1267,7 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => {
     }
     setState((state) => ({
       activeSlot: updated,
-      slots: { ...state.slots, [updated.slotId]: updated },
+      slots: withUpdatedSlot(state, updated),
       compendium: nextCompendium,
       achievementToasts:
         newlyUnlocked.length > 0

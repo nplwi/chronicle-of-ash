@@ -7,6 +7,7 @@ import {
   Feather,
   Flame,
   GitBranch,
+  Globe,
   ScrollText,
   Trash2,
   Upload,
@@ -24,6 +25,7 @@ import type {
 import { SLOT_IDS, useSlotManager } from '../store/useSlotManager';
 import { CompendiumModal } from './CompendiumModal';
 import { LineageBookModal } from './hud/LineageBookModal';
+import { OnlineServersModal } from './OnlineServersModal';
 
 const ROMAN_NUMERALS: Record<SlotId, string> = {
   1: 'I',
@@ -542,6 +544,7 @@ export function SlotSelectionScreen() {
   } = useSlotManager();
   const [compendiumOpen, setCompendiumOpen] = useState(false);
   const [lineageOpen, setLineageOpen] = useState(false);
+  const [modeTab, setModeTab] = useState<'solo' | 'online'>('solo');
 
   const discoveredRaces = Object.keys(compendium.discoveredRaces).length;
   const discoveredMonsters = Object.keys(
@@ -590,50 +593,94 @@ export function SlotSelectionScreen() {
 
         <div className="ink-divider mx-auto max-w-3xl opacity-60" />
 
-        {multiTabWarning && (
+        {/* Mode Toggle: Solo Ledgers vs Online Servers */}
+        <div className="mt-6 flex justify-center">
           <div
-            onClick={dismissMultiTabWarning}
-            role="status"
-            className="mt-4 cursor-pointer border border-[#A67C37] bg-[#3D141C] px-4 py-2.5 text-center font-mono text-xs text-[#F4EFE6]"
+            role="tablist"
+            aria-label="Play Mode"
+            className="brass-bezel inline-flex flex-wrap justify-center gap-1 bg-[#21150E] p-1"
           >
-            ⚠ Another browser tab saved progress. Refresh this tab to see the latest ledgers (click to dismiss).
+            <button
+              type="button"
+              role="tab"
+              aria-selected={modeTab === 'solo'}
+              onClick={() => setModeTab('solo')}
+              className={`inline-flex items-center gap-2 px-4 py-2 font-display text-xs font-bold uppercase tracking-wider transition-colors sm:px-5 ${
+                modeTab === 'solo'
+                  ? 'bg-[#C99E4C] text-[#1E160F] shadow-inner'
+                  : 'text-[#C8BFA8] hover:bg-[#2F1F15] hover:text-[#F4EFE6]'
+              }`}
+            >
+              <ScrollText className="h-3.5 w-3.5" />
+              <span>Solo Ledgers (3 Slots)</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={modeTab === 'online'}
+              onClick={() => setModeTab('online')}
+              className={`inline-flex items-center gap-2 px-4 py-2 font-display text-xs font-bold uppercase tracking-wider transition-colors sm:px-5 ${
+                modeTab === 'online'
+                  ? 'bg-[#C99E4C] text-[#1E160F] shadow-inner'
+                  : 'text-[#C8BFA8] hover:bg-[#2F1F15] hover:text-[#F4EFE6]'
+              }`}
+            >
+              <Globe className="h-3.5 w-3.5" />
+              <span>Online Servers (Max 3)</span>
+            </button>
           </div>
+        </div>
+
+        {modeTab === 'solo' ? (
+          <>
+            {multiTabWarning && (
+              <div
+                onClick={dismissMultiTabWarning}
+                role="status"
+                className="mt-4 cursor-pointer border border-[#A67C37] bg-[#3D141C] px-4 py-2.5 text-center font-mono text-xs text-[#F4EFE6]"
+              >
+                ⚠ Another browser tab saved progress. Refresh this tab to see the latest ledgers (click to dismiss).
+              </div>
+            )}
+
+            {error && (
+              <div
+                role="alert"
+                className="mt-6 border border-[#8B2635] bg-[#3D141C] px-4 py-3 text-sm text-[#F4EFE6]"
+              >
+                {error}
+              </div>
+            )}
+
+            {/* 3 Physical Bound Ledgers */}
+            <section
+              aria-label="World Save Ledgers"
+              className="mt-8 grid grid-cols-1 gap-7 md:grid-cols-3"
+            >
+              {SLOT_IDS.map((slotId) => (
+                <SlotLedgerCard
+                  key={slotId}
+                  slotId={slotId}
+                  slot={slots[slotId]}
+                  isBusy={isLoading}
+                  eligibleAncestors={compendium.hallOfFame ?? []}
+                  heirloomClaims={compendium.heirloomClaims ?? {}}
+                  onCreate={createSlot}
+                  onLoad={loadSlot}
+                  onDelete={deleteSlot}
+                  onImport={importSlot}
+                />
+              ))}
+            </section>
+
+            <footer className="mt-10 text-center text-xs text-[#9E8F74]">
+              Each ledger is stored independently in IndexedDB. Races &amp;
+              Bestiary discoveries persist across all worlds.
+            </footer>
+          </>
+        ) : (
+          <OnlineServersModal />
         )}
-
-        {error && (
-          <div
-            role="alert"
-            className="mt-6 border border-[#8B2635] bg-[#3D141C] px-4 py-3 text-sm text-[#F4EFE6]"
-          >
-            {error}
-          </div>
-        )}
-
-        {/* 3 Physical Bound Ledgers */}
-        <section
-          aria-label="World Save Ledgers"
-          className="mt-8 grid grid-cols-1 gap-7 md:grid-cols-3"
-        >
-          {SLOT_IDS.map((slotId) => (
-            <SlotLedgerCard
-              key={slotId}
-              slotId={slotId}
-              slot={slots[slotId]}
-              isBusy={isLoading}
-              eligibleAncestors={compendium.hallOfFame ?? []}
-              heirloomClaims={compendium.heirloomClaims ?? {}}
-              onCreate={createSlot}
-              onLoad={loadSlot}
-              onDelete={deleteSlot}
-              onImport={importSlot}
-            />
-          ))}
-        </section>
-
-        <footer className="mt-10 text-center text-xs text-[#9E8F74]">
-          Each ledger is stored independently in IndexedDB. Races &amp;
-          Bestiary discoveries persist across all worlds.
-        </footer>
       </div>
 
       <CompendiumModal

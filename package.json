@@ -9,6 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "firebase": "^13.5.1",
     "idb-keyval": "^6.2.2",
     "lucide-react": "^0.511.0",
     "react": "^19.1.0",

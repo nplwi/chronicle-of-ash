@@ -1,10 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  ArrowLeftRight,
   Award,
   Backpack,
   Crown,
   Footprints,
+  Gift,
   Hand,
   Plus,
   ScrollText,
@@ -15,6 +17,8 @@ import {
   User,
   X,
 } from 'lucide-react';
+import { LOCATIONS } from '../../core/data/locations';
+import type { OnlinePlayerPresence, TradeMode } from '../../core/types/server';
 import { sfxEngine } from '../../core/audio/sfxEngine';
 import { ACHIEVEMENTS } from '../../core/data/achievements';
 import { ITEM_TEMPLATES } from '../../core/data/items';
@@ -116,9 +120,23 @@ interface LedgerDrawersProps {
   activeTab: DrawerTab;
   slot: SaveSlotData;
   onClose: () => void;
+  isOnlineMode?: boolean;
+  onlinePlayers?: OnlinePlayerPresence[];
+  currentUid?: string | null;
+  pendingInviteCount?: number;
+  onStartTrade?: (target: OnlinePlayerPresence, mode: TradeMode) => void;
 }
 
-export function LedgerDrawers({ activeTab, slot, onClose }: LedgerDrawersProps) {
+export function LedgerDrawers({
+  activeTab,
+  slot,
+  onClose,
+  isOnlineMode = false,
+  onlinePlayers = [],
+  currentUid = null,
+  pendingInviteCount = 0,
+  onStartTrade,
+}: LedgerDrawersProps) {
   const {
     slots,
     compendium,
@@ -131,7 +149,7 @@ export function LedgerDrawers({ activeTab, slot, onClose }: LedgerDrawersProps) 
     dropItem,
     updateSlot,
   } = useSlotManager();
-  const [folioSubTab, setFolioSubTab] = useState<'stats' | 'nasab'>('stats');
+  const [folioSubTab, setFolioSubTab] = useState<'stats' | 'nasab' | 'trade'>('stats');
 
   const [hoveredItem, setHoveredItem] = useState<InventoryItem | null>(null);
   const [tooltipPos, setTooltipPos] = useState<{ x: number; y: number }>({
@@ -549,6 +567,25 @@ export function LedgerDrawers({ activeTab, slot, onClose }: LedgerDrawersProps) 
                 >
                   Lineage
                 </button>
+                {isOnlineMode && (
+                  <button
+                    type="button"
+                    onClick={() => setFolioSubTab('trade')}
+                    className={`relative inline-flex items-center gap-1 border px-2.5 py-0.5 font-display text-[10px] font-bold uppercase ${
+                      folioSubTab === 'trade'
+                        ? 'border-[#C99E4C] bg-[#8B2635] text-[#F4EFE6]'
+                        : 'border-[#7A5C29] bg-[#2A1D15] text-[#C8BFA8]'
+                    }`}
+                  >
+                    <ArrowLeftRight className="h-3 w-3 text-[#C99E4C]" />
+                    <span>Online Trade</span>
+                    {pendingInviteCount > 0 && (
+                      <span className="ml-1 rounded-full bg-[#C99E4C] px-1 font-mono text-[9px] font-bold text-[#1E160F]">
+                        {pendingInviteCount}
+                      </span>
+                    )}
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -567,6 +604,75 @@ export function LedgerDrawers({ activeTab, slot, onClose }: LedgerDrawersProps) 
           {/* ========================================================== */}
           {/* [C] TWO-PAGE PARCHMENT FOLIO                               */}
           {/* ========================================================== */}
+          {activeTab === 'character' && folioSubTab === 'trade' && isOnlineMode && (
+            <div className="space-y-3">
+              <div className="border-b border-[#B8AC92] pb-2">
+                <h3 className="font-display text-base font-bold text-[#221912]">
+                  Online Players in Realm
+                </h3>
+                <p className="font-fell text-xs italic text-[#5B4B36]">
+                  Send a Trade request for two-way item/gold exchange, or Send
+                  Gift for a one-way transfer.
+                </p>
+              </div>
+              {(() => {
+                const remotes = onlinePlayers.filter(
+                  (rp) => rp.uid !== currentUid && rp.online
+                );
+                if (remotes.length === 0) {
+                  return (
+                    <div className="border border-dashed border-[#9E8B6B] bg-[#EFE5D1] p-6 text-center font-fell text-sm italic text-[#5B4B36]">
+                      No other players are currently online in this server.
+                    </div>
+                  );
+                }
+                return (
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    {remotes.map((rp) => {
+                      const zId = rp.zone || rp.zoneId || 'ashford_outskirts';
+                      const zName = LOCATIONS[zId]?.name ?? zId;
+                      const rName =
+                        RACE_BY_ID[rp.race as keyof typeof RACE_BY_ID]?.name ??
+                        rp.race;
+                      return (
+                        <div
+                          key={rp.uid}
+                          className="flex flex-wrap items-center justify-between gap-2 border border-[#9E8B6B] bg-[#EFE5D1] p-3"
+                        >
+                          <div className="min-w-0">
+                            <div className="truncate font-display text-sm font-bold text-[#221912]">
+                              {rp.characterName || rp.name || 'Traveler'}
+                            </div>
+                            <div className="font-mono text-[11px] text-[#5B4B36]">
+                              Lv.{rp.level ?? 1} {rName} &bull; {zName}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => onStartTrade?.(rp, 'trade')}
+                              className="brass-bezel inline-flex items-center gap-1 bg-[#2B1B12] px-2.5 py-1.5 font-display text-[10px] font-bold uppercase text-[#F4EFE6] hover:bg-[#3D271B]"
+                            >
+                              <ArrowLeftRight className="h-3 w-3 text-[#C99E4C]" />
+                              <span>Trade</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onStartTrade?.(rp, 'gift')}
+                              className="inline-flex items-center gap-1 border border-[#7A5C29] bg-[#C99E4C] px-2.5 py-1.5 font-display text-[10px] font-bold uppercase text-[#1E160F] hover:bg-[#D6AC5B]"
+                            >
+                              <Gift className="h-3 w-3" />
+                              <span>Send Gift</span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+            </div>
+          )}
           {activeTab === 'character' && folioSubTab === 'nasab' && (
             <LineageTreeView
               slots={slots}

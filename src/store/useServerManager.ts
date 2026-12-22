@@ -144,6 +144,7 @@ interface ServerManagerState {
     input: OnlineCharacterCreateInput
   ) => Promise<ServerRecord | null>;
   cancelOnlineCharacterCreation: () => void;
+  restoreActiveServer: (serverId: string) => Promise<void>;
   leaveActiveServer: () => Promise<void>;
   deleteServer: (serverId: string) => Promise<boolean>;
   updateServerPassword: (serverId: string, newPassword: string) => Promise<boolean>;
@@ -650,6 +651,22 @@ export const useServerManager = create<ServerManagerState>((setState, getState) 
 
   cancelOnlineCharacterCreation: () => {
     setState({ pendingCreationServer: null });
+  },
+
+  restoreActiveServer: async (serverId) => {
+    if (!isFirebaseConfigured || !firebaseDb) return;
+    try {
+      const user = await ensureAnonymousAuth();
+      const record = await fetchServerRecord(serverId);
+      if (record) {
+        setState((s) => ({
+          activeServer: record,
+          currentUid: s.currentUid ?? user?.uid ?? null,
+        }));
+      }
+    } catch {
+      // non-fatal
+    }
   },
 
   completeOnlineCharacterCreation: async (serverId, input) => {

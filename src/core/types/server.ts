@@ -1,4 +1,10 @@
-import type { CharacterGender, RaceId } from './saveSlot';
+import type {
+  CharacterGender,
+  EnchantmentKind,
+  ItemCategory,
+  EquipmentSlot,
+  RaceId,
+} from './saveSlot';
 
 export type ServerMode = 'normal' | 'ironman';
 export type PlayerFacing = 'up' | 'down' | 'left' | 'right';
@@ -69,6 +75,46 @@ export interface ServerRecord {
   meta: ServerMeta;
   worldState?: ServerWorldState;
   playerCount?: number;
+}
+
+export type TradeStatus = 'pending' | 'open' | 'completed' | 'cancelled';
+export type TradeMode = 'trade' | 'gift';
+
+export interface TradeItemEntry {
+  itemId: string;
+  templateId: string;
+  name: string;
+  quantity: number;
+  weight: number;
+  category: ItemCategory;
+  equipSlot?: EquipmentSlot;
+  enchantment?: EnchantmentKind | null;
+  description: string;
+}
+
+export interface TradeOffer {
+  items: TradeItemEntry[];
+  gold: number;
+  locked: boolean;
+  confirmed: boolean;
+}
+
+export interface TradeSession {
+  id: string;
+  serverId: string;
+  mode: TradeMode;
+  fromUid: string;
+  fromName: string;
+  toUid: string;
+  toName: string;
+  status: TradeStatus;
+  offerA: TradeOffer;
+  offerB: TradeOffer;
+  appliedByA?: boolean;
+  appliedByB?: boolean;
+  createdAt: number;
+  updatedAt: number;
+  expiresAt: number;
 }
 
 /**

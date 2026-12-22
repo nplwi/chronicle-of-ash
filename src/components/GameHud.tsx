@@ -58,6 +58,7 @@ import {
 import type { ArenaTier, CompanionStance, RaceId, SaveSlotData, WeatherType } from '../core/types/saveSlot';
 import type { WorldEntity } from '../core/world/ashfordMap';
 import type { MonsterArchetype } from '../core/world/monsters';
+import { firebaseAuth } from '../core/firebase/firebaseClient';
 import { useSlotManager } from '../store/useSlotManager';
 import { useServerManager } from '../store/useServerManager';
 import {
@@ -71,17 +72,29 @@ import {
   syncHostWorldState,
   type OutboundPresencePayload,
 } from '../core/firebase/realtimeSync';
+import {
+  cancelTrade,
+  confirmTrade,
+  markTradeApplied,
+  requestTrade,
+  respondTrade,
+  subscribeServerTrades,
+  toggleTradeLock,
+  updateTradeOffer,
+} from '../core/firebase/tradeSync';
 import type {
   EmoteId,
   OnlinePlayerPresence,
   PlayerEmote,
   ServerChatMessage,
+  TradeSession,
 } from '../core/types/server';
 import { LedgerDrawers, type DrawerTab } from './hud/LedgerDrawers';
 import { MobileTouchControls } from './hud/MobileTouchControls';
 import { ModalErrorBoundary } from './hud/ModalErrorBoundary';
 import { QuickEmoteBar } from './hud/QuickEmoteBar';
 import { ServerChatDrawer } from './hud/ServerChatDrawer';
+import { TradeModal } from './hud/TradeModal';
 import { resolveNpcProfile } from '../core/render/npcVisualProfiles';
 import {
   ItemIconCanvas,
@@ -165,7 +178,9 @@ export function GameHud({ slot }: GameHudProps) {
   const {
     saveActiveSlot,
     saveAndReturnToSlots,
+    onlineContext,
     onlineSaveStatus,
+    applyTradeTransfer,
     applyOutcome,
     useItem,
     changeZone,
@@ -213,7 +228,14 @@ export function GameHud({ slot }: GameHudProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [portraitHintDismissed, setPortraitHintDismissed] = useState(false);
   const [showControls, setShowControls] = useState(false);
-  const { activeServer, currentUid, leaveActiveServer } = useServerManager();
+  const {
+    activeServer,
+    currentUid: serverUid,
+    restoreActiveServer,
+    leaveActiveServer,
+  } = useServerManager();
+  const currentUid =
+    serverUid ?? onlineContext?.uid ?? firebaseAuth?.currentUser?.uid ?? null;
   const [remotePlayers, setRemotePlayers] = useState<OnlinePlayerPresence[]>([]);
   const [chatMessages, setChatMessages] = useState<ServerChatMessage[]>([]);
   const [chatOpen, setChatOpen] = useState(false);
@@ -224,6 +246,11 @@ export function GameHud({ slot }: GameHudProps) {
   const [emoteMenuOpen, setEmoteMenuOpen] = useState(false);
   const [localEmote, setLocalEmote] = useState<PlayerEmote | null>(null);
   const [emoteCooldown, setEmoteCooldown] = useState(false);
+  const [serverTrades, setServerTrades] = useState<TradeSession[]>([]);
+  const [tradeToast, setTradeToast] = useState<{
+    text: string;
+    isError?: boolean;
+  } | null>(null);
   const [copiedServerId, setCopiedServerId] = useState(false);
   const publisherRef = useRef<ReturnType<typeof createPresencePublisher> | null>(
     null
@@ -357,6 +384,12 @@ export function GameHud({ slot }: GameHudProps) {
   }, [worldState.currentLocationId, inCombat]);
 
   useEffect(() => {
+    if (onlineContext && !activeServer) {
+      void restoreActiveServer(onlineContext.serverId);
+    }
+  }, [onlineContext?.serverId, activeServer, restoreActiveServer]);
+
+  useEffect(() => {
     if (!activeServer || !currentUid) {
       setRemotePlayers([]);
       setChatMessages([]);
@@ -371,6 +404,9 @@ export function GameHud({ slot }: GameHudProps) {
     const isHost = currentUid === activeServer.meta.hostUid;
     mountWallTimeRef.current = Date.now();
     lastSeenMsgIdRef.current = null;
+    console.info(
+      `[OnlineEntry] serverId=${serverId} uid=${currentUid} characterName=${character.name} syncStarted=true`
+    );
 
     const publisher = createPresencePublisher(serverId, currentUid);
     publisherRef.current = publisher;
@@ -401,6 +437,41 @@ export function GameHud({ slot }: GameHudProps) {
     });
 
     const unsubPlayers = subscribeServerPlayers(serverId, setRemotePlayers);
+    const unsubTrades = subscribeServerTrades(
+      serverId,
+      currentUid,
+      (trades) => {
+        setServerTrades(trades);
+        for (const t of trades) {
+          if (t.status !== 'completed') continue;
+          const isA = t.fromUid === currentUid;
+          const alreadyApplied = isA ? t.appliedByA : t.appliedByB;
+          if (alreadyApplied) continue;
+          const side = isA ? 'A' : 'B';
+          const outgoing = isA ? t.offerA : t.offerB;
+          const incoming = isA ? t.offerB : t.offerA;
+          void markTradeApplied(serverId, t.id, side).then(async (claimed) => {
+            if (!claimed) return;
+            const ok = await applyTradeTransfer(
+              { items: outgoing.items, gold: outgoing.gold },
+              { items: incoming.items, gold: incoming.gold }
+            );
+            if (ok) {
+              sfxEngine.playCoin();
+              setTradeToast({
+                text:
+                  t.mode === 'gift'
+                    ? 'Gift transfer completed!'
+                    : 'Trade completed!',
+              });
+            }
+          });
+        }
+      },
+      (errMsg) => {
+        setTradeToast({ text: errMsg, isError: true });
+      }
+    );
 
     const unsubChat = subscribeServerChat(serverId, (msgs) => {
       setChatMessages(msgs);
@@ -488,6 +559,7 @@ export function GameHud({ slot }: GameHudProps) {
       publisher.dispose();
       publisherRef.current = null;
       unsubPlayers();
+      unsubTrades();
       unsubChat();
       unsubWorld();
       if (hostInterval !== null) clearInterval(hostInterval);
@@ -2345,14 +2417,151 @@ export function GameHud({ slot }: GameHudProps) {
         />
       )}
 
+      {tradeToast && (
+        <div className="pointer-events-none fixed top-14 left-1/2 z-50 -translate-x-1/2 px-3">
+          <div
+            onClick={() => setTradeToast(null)}
+            className={`pointer-events-auto cursor-pointer border-2 px-4 py-2 text-center font-mono text-xs shadow-2xl ${
+              tradeToast.isError
+                ? 'border-[#8B2635] bg-[#3D141C]/95 text-[#F4EFE6]'
+                : 'border-[#A67C37] bg-[#1E1915]/95 text-[#F7D046]'
+            }`}
+          >
+            {tradeToast.text}
+          </div>
+        </div>
+      )}
+
+      {/* INCOMING ONLINE TRADE / GIFT INVITE BANNER */}
+      {activeServer &&
+        currentUid &&
+        (() => {
+          const invite = serverTrades.find(
+            (t) => t.status === 'pending' && t.toUid === currentUid
+          );
+          if (!invite) return null;
+          return (
+            <div className="pointer-events-none fixed top-24 left-1/2 z-50 -translate-x-1/2 px-3">
+              <div className="parchment-surface brass-bezel pointer-events-auto flex flex-wrap items-center justify-center gap-3 px-4 py-2 text-xs text-[#1E1B18] shadow-2xl">
+                <span className="font-display font-bold">
+                  {invite.fromName}{' '}
+                  {invite.mode === 'gift'
+                    ? 'wants to send you a gift'
+                    : 'wants to trade'}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void respondTrade(activeServer.meta.id, invite.id, true)
+                    }
+                    className="brass-bezel bg-[#3A5A40] px-2.5 py-1 font-display text-[10px] font-bold uppercase text-[#F4EFE6] hover:bg-[#497050]"
+                  >
+                    Accept
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void respondTrade(activeServer.meta.id, invite.id, false)
+                    }
+                    className="border border-[#8B2635] bg-[#3D141C] px-2.5 py-1 font-display text-[10px] font-bold uppercase text-[#F4EFE6] hover:bg-[#571D28]"
+                  >
+                    Decline
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
       {/* PARCHMENT LEDGER DRAWERS ([V], [I], [L]) */}
       <ModalErrorBoundary onReset={() => setDrawerTab(null)}>
         <LedgerDrawers
           activeTab={drawerTab}
           slot={slot}
           onClose={() => setDrawerTab(null)}
+          isOnlineMode={Boolean(activeServer)}
+          onlinePlayers={remotePlayers}
+          currentUid={currentUid}
+          pendingInviteCount={
+            serverTrades.filter(
+              (t) => t.status === 'pending' && t.toUid === currentUid
+            ).length
+          }
+          onStartTrade={
+            activeServer && currentUid
+              ? (target, mode) => {
+                  setDrawerTab(null);
+                  const targetName =
+                    target.characterName || target.name || 'Traveler';
+                  void requestTrade(activeServer.meta.id, {
+                    fromUid: currentUid,
+                    fromName: character.name,
+                    toUid: target.uid,
+                    toName: targetName,
+                    mode,
+                  })
+                    .then(() => {
+                      setTradeToast({
+                        text:
+                          mode === 'gift'
+                            ? `Gift invitation sent to ${targetName}.`
+                            : `Trade request sent to ${targetName}.`,
+                      });
+                    })
+                    .catch((err) => {
+                      setTradeToast({
+                        text:
+                          err instanceof Error
+                            ? err.message
+                            : 'Failed to send trade request.',
+                        isError: true,
+                      });
+                    });
+                }
+              : undefined
+          }
         />
       </ModalErrorBoundary>
+
+      {activeServer &&
+        currentUid &&
+        (() => {
+          const activeTrade = serverTrades.find(
+            (t) =>
+              t.status === 'open' ||
+              (t.status === 'pending' && t.fromUid === currentUid)
+          );
+          if (!activeTrade) return null;
+          const side = activeTrade.fromUid === currentUid ? 'A' : 'B';
+          return (
+            <TradeModal
+              trade={activeTrade}
+              currentUid={currentUid}
+              slot={slot}
+              onUpdateOffer={(items, gold) =>
+                updateTradeOffer(activeServer.meta.id, activeTrade.id, side, {
+                  items,
+                  gold,
+                })
+              }
+              onToggleLock={(locked) =>
+                toggleTradeLock(
+                  activeServer.meta.id,
+                  activeTrade.id,
+                  side,
+                  locked
+                )
+              }
+              onConfirm={() =>
+                confirmTrade(activeServer.meta.id, activeTrade.id, side)
+              }
+              onCancel={() =>
+                cancelTrade(activeServer.meta.id, activeTrade.id)
+              }
+            />
+          );
+        })()}
 
       {/* PARCHMENT REGION MAP ([M]) */}
       <ModalErrorBoundary onReset={() => setMapOpen(false)}>

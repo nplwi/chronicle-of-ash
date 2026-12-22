@@ -4,7 +4,7 @@ import {
   applyAchievementUnlocks,
   type AchievementDef,
 } from '../core/data/achievements';
-import type { ItemTemplate } from '../core/data/items';
+import { ITEM_TEMPLATES, type ItemTemplate } from '../core/data/items';
 import type { LocationAction } from '../core/data/locations';
 import {
   harvestGardenPlot,
@@ -36,6 +36,7 @@ import {
   createInitialSaveSlot,
   type LegacyLineageInput,
 } from '../core/factories/createSaveSlot';
+import type { TradeItemEntry } from '../core/types/server';
 import type {
   AchievementId,
   ArchivedAncestorItem,
@@ -106,6 +107,7 @@ export interface SlotManagerState {
   activeSlotId: SlotId | null;
   activeSlot: SaveSlotData | null;
   onlineContext: { serverId: string; uid: string } | null;
+  isOnlineSession: boolean;
   onlineSaveStatus: OnlineSaveStatus;
   compendium: CompendiumData;
   achievementToasts: AchievementDef[];
@@ -159,6 +161,10 @@ export interface SlotManagerState {
   plantSeed: (plotIndex: number, seedId: string) => Promise<void>;
   waterPlot: (plotIndex: number) => Promise<void>;
   harvestPlot: (plotIndex: number) => Promise<string>;
+  applyTradeTransfer: (
+    outgoing: { items: TradeItemEntry[]; gold: number },
+    incoming: { items: TradeItemEntry[]; gold: number }
+  ) => Promise<boolean>;
   updateSlot: (updater: (slot: SaveSlotData) => SaveSlotData) => Promise<void>;
 }
 
@@ -347,6 +353,7 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => {
   activeSlotId: null,
   activeSlot: null,
   onlineContext: null,
+  isOnlineSession: false,
   onlineSaveStatus: 'idle',
   compendium: DEFAULT_COMPENDIUM,
   achievementToasts: [],
@@ -474,6 +481,8 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => {
         },
         activeSlotId: slotId,
         activeSlot: newSlot,
+        onlineContext: null,
+        isOnlineSession: false,
         compendium: nextCompendium,
       }));
       await persistSlot(slotId);
@@ -524,6 +533,8 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => {
         },
         activeSlotId: slotId,
         activeSlot: normalized,
+        onlineContext: null,
+        isOnlineSession: false,
       }));
     } catch (err) {
       setState({
@@ -542,6 +553,7 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => {
     const hydrated = hydrateOnlineSave(slot);
     setState({
       onlineContext: { serverId, uid },
+      isOnlineSession: true,
       onlineSaveStatus: 'saved',
       activeSlotId: null,
       activeSlot: hydrated,
@@ -588,6 +600,7 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => {
         activeSlotId: null,
         activeSlot: null,
         onlineContext: null,
+        isOnlineSession: false,
         onlineSaveStatus: 'idle',
       });
     } catch (err) {
@@ -1244,6 +1257,103 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => {
     }));
     await persistSlot(activeSlot.slotId);
     await persistCompendium();
+  },
+
+  applyTradeTransfer: async (outgoing, incoming) => {
+    const { activeSlot } = getState();
+    if (!activeSlot) return false;
+
+    const equippedIds = new Set(
+      Object.values(activeSlot.inventory.equipped).filter(
+        (id): id is string => Boolean(id)
+      )
+    );
+
+    if (activeSlot.inventory.gold < outgoing.gold) {
+      return false;
+    }
+
+    const nextItems = activeSlot.inventory.items.map((item) => ({ ...item }));
+
+    // Validate & deduct outgoing items
+    for (const outEntry of outgoing.items) {
+      if (outEntry.quantity <= 0) continue;
+      const idx = nextItems.findIndex(
+        (it) =>
+          (it.id === outEntry.itemId || it.templateId === outEntry.templateId) &&
+          !equippedIds.has(it.id) &&
+          !it.heirloomFrom &&
+          it.quantity >= outEntry.quantity
+      );
+      if (idx === -1) {
+        return false;
+      }
+      nextItems[idx].quantity -= outEntry.quantity;
+    }
+
+    const remainingItems = nextItems.filter((it) => it.quantity > 0);
+
+    // Add incoming items
+    for (const inEntry of incoming.items) {
+      if (inEntry.quantity <= 0) continue;
+      const canStack = !inEntry.equipSlot && !inEntry.enchantment;
+      const existingIdx = canStack
+        ? remainingItems.findIndex(
+            (it) =>
+              it.templateId === inEntry.templateId &&
+              !it.enchantment &&
+              !it.heirloomFrom
+          )
+        : -1;
+
+      if (existingIdx !== -1) {
+        remainingItems[existingIdx] = {
+          ...remainingItems[existingIdx],
+          quantity: remainingItems[existingIdx].quantity + inEntry.quantity,
+        };
+      } else {
+        const tpl = ITEM_TEMPLATES[inEntry.templateId];
+        remainingItems.push({
+          ...(tpl ?? {}),
+          id: `trade-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          templateId: inEntry.templateId,
+          name: inEntry.name,
+          category: inEntry.category,
+          quantity: inEntry.quantity,
+          weight: inEntry.weight,
+          equipSlot: inEntry.equipSlot,
+          enchantment: inEntry.enchantment ?? undefined,
+          description: inEntry.description,
+        });
+      }
+    }
+
+    const remainingTemplates = new Set(remainingItems.map((i) => i.templateId));
+    const prunedHotbar = (activeSlot.character.hotbar ?? [null, null, null, null]).map(
+      (tplId) => (tplId && remainingTemplates.has(tplId) ? tplId : null)
+    );
+
+    const updated: SaveSlotData = {
+      ...activeSlot,
+      updatedAt: new Date().toISOString(),
+      character: {
+        ...activeSlot.character,
+        hotbar: prunedHotbar,
+      },
+      inventory: {
+        ...activeSlot.inventory,
+        gold: Math.max(0, activeSlot.inventory.gold - outgoing.gold + incoming.gold),
+        items: remainingItems,
+      },
+    };
+
+    setState((state) => ({
+      activeSlot: updated,
+      slots: withUpdatedSlot(state, updated),
+    }));
+
+    await getState().saveActiveSlot();
+    return true;
   },
 
   updateSlot: async (updater) => {

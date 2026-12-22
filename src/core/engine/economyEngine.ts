@@ -186,6 +186,8 @@ export function createDefaultCityMarket(
         traveler_boots: makeListing('traveler_boots', 24, 3),
         healing_potion: makeListing('healing_potion', 18, 5),
         stale_bread: makeListing('stale_bread', 4, 10),
+        seed_crimson_herb: makeListing('seed_crimson_herb', 10, 6),
+        seed_moonleaf: makeListing('seed_moonleaf', 14, 6),
         root_turnip: makeListing('root_turnip', 3, 8),
         book_frost_nova: makeListing('book_frost_nova', 38, 2),
         book_sanctuary: makeListing('book_sanctuary', 34, 2),
@@ -212,6 +214,8 @@ export function createDefaultCityMarket(
         book_shadow_dash: makeListing('book_shadow_dash', 34, 2),
         book_venom_strike: makeListing('book_venom_strike', 34, 2),
         fishing_rod: makeListing('fishing_rod', 24, 2),
+        seed_nightshade: makeListing('seed_nightshade', 28, 4),
+        seed_void_blossom: makeListing('seed_void_blossom', 48, 2),
       },
     };
   }
@@ -246,6 +250,8 @@ export function createDefaultCityMarket(
       vow_ring: makeListing('vow_ring', 85, 2),
       egg_emerald_slime: makeListing('egg_emerald_slime', 110, 1),
       bait_shadow_cat: makeListing('bait_shadow_cat', 125, 1),
+      seed_crimson_herb: makeListing('seed_crimson_herb', 12, 5),
+      seed_ember_root: makeListing('seed_ember_root', 22, 3),
     },
   };
 }

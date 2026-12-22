@@ -16,6 +16,7 @@ import type {
   CompanionState,
   DungeonState,
   EstateUpgradeId,
+  GardenPlot,
   PetId,
   RaceId,
   RacialQuestProgress,
@@ -172,6 +173,7 @@ interface GameWorldCanvasProps {
   dungeonState?: DungeonState | null;
   jailCellLocked?: boolean;
   estateUpgrades?: Partial<Record<EstateUpgradeId, boolean>>;
+  gardenPlots?: GardenPlot[];
   estateReturnZone?: { zoneId: string; tx: number; ty: number } | null;
   estateOwned?: boolean;
   playerName?: string;
@@ -524,6 +526,7 @@ export function GameWorldCanvas({
   isModalOpen,
   jailCellLocked,
   estateUpgrades,
+  gardenPlots,
   estateReturnZone,
   estateOwned,
   playerName,
@@ -657,6 +660,7 @@ export function GameWorldCanvas({
     dungeonState,
     jailCellLocked,
     estateUpgrades,
+    gardenPlots,
     estateReturnZone,
     estateOwned,
     playerName,
@@ -714,6 +718,7 @@ export function GameWorldCanvas({
     dungeonState,
     jailCellLocked,
     estateUpgrades,
+    gardenPlots,
     estateReturnZone,
     estateOwned,
     playerName,
@@ -2331,6 +2336,8 @@ export function GameWorldCanvas({
           ((entity.id === 'estate_bed' && !p.estateUpgrades?.canopy_bed) ||
             (entity.id === 'estate_mannequin' &&
               !p.estateUpgrades?.armory_mannequin) ||
+            (entity.kind === 'garden_plot' &&
+              !p.estateUpgrades?.alchemy_garden) ||
             ((entity.id === 'estate_anvil' ||
               entity.id === 'estate_alchemy' ||
               entity.id === 'estate_hearth') &&
@@ -2535,6 +2542,9 @@ export function GameWorldCanvas({
               if (entity.id === 'estate_mannequin') {
                 return Boolean(p.estateUpgrades?.armory_mannequin);
               }
+              if (entity.kind === 'garden_plot') {
+                return Boolean(p.estateUpgrades?.alchemy_garden);
+              }
               if (
                 entity.id === 'estate_anvil' ||
                 entity.id === 'estate_alchemy' ||
@@ -2697,6 +2707,59 @@ export function GameWorldCanvas({
                 p.worldHour >= 17 || p.worldHour < 6 || zone.id === 'nocturnia',
                 item.entity.id === nearestId
               );
+            } else if (item.entity.kind === 'garden_plot') {
+              const idx = Number(item.entity.id.replace('garden_plot_', '')) || 0;
+              const plot = p.gardenPlots?.find((gp) => gp.plotIndex === idx);
+              const px = item.entity.tx * TILE_SIZE;
+              const py = item.entity.ty * TILE_SIZE;
+              // Fenced soil plot base
+              ctx.fillStyle = '#241C18';
+              ctx.fillRect(px - 13, py - 11, 26, 22);
+              ctx.fillStyle = '#754C2E';
+              ctx.fillRect(px - 12, py - 10, 24, 20);
+              ctx.fillStyle = plot?.wateredToday ? '#3D2719' : '#563925';
+              ctx.fillRect(px - 10, py - 8, 20, 16);
+              if (plot?.seedId) {
+                const ratio = plot.daysRequired > 0 ? plot.growthProgress / plot.daysRequired : 0;
+                const bloomCol =
+                  plot.seedId === 'seed_crimson_herb'
+                    ? '#D94352'
+                    : plot.seedId === 'seed_moonleaf'
+                      ? '#7BCFE0'
+                      : plot.seedId === 'seed_ember_root'
+                        ? '#E66B27'
+                        : plot.seedId === 'seed_nightshade'
+                          ? '#9B6EE8'
+                          : '#D17BFF';
+                if (plot.readyToHarvest) {
+                  // Stage 3: Ready-to-harvest with golden pulse
+                  const glow = Math.floor(now / 260) % 2 === 0;
+                  ctx.fillStyle = glow ? 'rgba(247, 208, 70, 0.35)' : 'rgba(247, 208, 70, 0.16)';
+                  ctx.fillRect(px - 10, py - 8, 20, 16);
+                  ctx.fillStyle = '#346B2A';
+                  ctx.fillRect(px - 6, py - 3, 12, 7);
+                  ctx.fillStyle = bloomCol;
+                  ctx.fillRect(px - 4, py - 6, 8, 5);
+                  ctx.fillStyle = '#F7D046';
+                  ctx.fillRect(px - 1, py - 5, 2, 2);
+                } else if (ratio >= 0.5) {
+                  // Stage 2: Growing/budding
+                  ctx.fillStyle = '#4B943D';
+                  ctx.fillRect(px - 5, py - 2, 10, 6);
+                  ctx.fillStyle = bloomCol;
+                  ctx.fillRect(px - 2, py - 4, 4, 3);
+                } else {
+                  // Stage 1: Sprout
+                  ctx.fillStyle = '#68AC4D';
+                  ctx.fillRect(px - 3, py - 1, 6, 4);
+                }
+                if (plot.wateredToday) {
+                  const dy = Math.sin(now / 280 + idx) * 1.5;
+                  ctx.fillStyle = '#66C2FF';
+                  ctx.fillRect(px + 6, py - 7 + dy, 2, 3);
+                  ctx.fillRect(px - 8, py - 5 - dy, 2, 3);
+                }
+              }
             } else {
               drawEntity(
                 ctx,

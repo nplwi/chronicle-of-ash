@@ -7,6 +7,11 @@ import {
 import type { ItemTemplate } from '../core/data/items';
 import type { LocationAction } from '../core/data/locations';
 import {
+  harvestGardenPlot,
+  plantSeedInGarden,
+  waterGardenPlot,
+} from '../core/engine/sandboxEngine';
+import {
   allocateStatPoint,
   applyCombatVictory,
   applyLocationAction,
@@ -143,6 +148,9 @@ export interface SlotManagerState {
   recordPlayerDefeat: () => Promise<void>;
   retireActiveCharacter: (dynastyName?: string) => Promise<void>;
   recordSpireFloor: (floor: number) => Promise<void>;
+  plantSeed: (plotIndex: number, seedId: string) => Promise<void>;
+  waterPlot: (plotIndex: number) => Promise<void>;
+  harvestPlot: (plotIndex: number) => Promise<string>;
   updateSlot: (updater: (slot: SaveSlotData) => SaveSlotData) => Promise<void>;
 }
 
@@ -1108,6 +1116,24 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => {
 
     await persistSlot(updated.slotId);
     await persistCompendium();
+  },
+
+  plantSeed: async (plotIndex, seedId) => {
+    await getState().updateSlot((s) => plantSeedInGarden(s, plotIndex, seedId));
+  },
+
+  waterPlot: async (plotIndex) => {
+    await getState().updateSlot((s) => waterGardenPlot(s, plotIndex));
+  },
+
+  harvestPlot: async (plotIndex) => {
+    let summary = '';
+    await getState().updateSlot((s) => {
+      const res = harvestGardenPlot(s, plotIndex);
+      summary = res.summary;
+      return res.slot;
+    });
+    return summary;
   },
 
   retireActiveCharacter: async (dynastyName) => {

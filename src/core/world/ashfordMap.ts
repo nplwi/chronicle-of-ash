@@ -92,7 +92,8 @@ export type EntityKind =
   | 'spire_gate'
   | 'spire_stairs'
   | 'spire_shrine'
-  | 'spire_chest';
+  | 'spire_chest'
+  | 'garden_plot';
 
 export interface WorldEntity {
   id: string;

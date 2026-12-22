@@ -291,7 +291,17 @@ export type EstateUpgradeId =
   | 'canopy_bed'
   | 'armory_mannequin'
   | 'artisan_workshop'
-  | 'family_vault';
+  | 'family_vault'
+  | 'alchemy_garden';
+
+export interface GardenPlot {
+  plotIndex: number;
+  seedId: string | null;
+  growthProgress: number;
+  daysRequired: number;
+  wateredToday: boolean;
+  readyToHarvest: boolean;
+}
 
 export type EquipmentLoadoutPreset = Partial<
   Record<EquipmentSlot, string | null>
@@ -305,6 +315,8 @@ export interface PropertyState {
   estateOwned?: boolean;
   ownedEstateZones?: string[];
   estateUpgrades?: Partial<Record<EstateUpgradeId, boolean>>;
+  gardenPlots?: GardenPlot[];
+  lastSpouseGardenNote?: string | null;
   estateReturnZone?: { zoneId: string; tx: number; ty: number } | null;
   loadouts?: {
     A?: EquipmentLoadoutPreset;

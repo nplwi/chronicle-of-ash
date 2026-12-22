@@ -615,6 +615,7 @@ export function GameHud({ slot }: GameHudProps) {
         dungeonState={worldState.dungeonState}
         jailCellLocked={Boolean(worldState.jailState?.cellLocked)}
         estateUpgrades={slot.property?.estateUpgrades}
+        gardenPlots={slot.property?.gardenPlots}
         estateReturnZone={slot.property?.estateReturnZone}
         estateOwned={Boolean(slot.property?.estateOwned || slot.property?.chestUnlocked)}
         playerName={character.name}

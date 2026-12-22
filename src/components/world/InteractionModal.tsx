@@ -46,23 +46,29 @@ import {
   depositToChest,
   dismissCompanion,
   ensureBounties,
+  ensureGardenPlots,
   equipLoadoutPreset,
   ESTATE_DEED_PRICE,
   ESTATE_UPGRADES,
+  GARDEN_SEED_SPECS,
   getArenaEntryFee,
+  getEstateUpgradePrice,
   getGuildDiscountPct,
   getGuildRankInfo,
   getPropertyDeedPrice,
   getPropertyState,
   getSpireFloorConfig,
   giftToCompanion,
+  harvestGardenPlot,
   HIREABLE_COMPANIONS,
   hireCompanion,
   listOnPlayerStall,
   marryCompanion,
+  plantSeedInGarden,
   restInCanopyBed,
   saveLoadoutPreset,
   STALL_DEED_PRICE,
+  waterGardenPlot,
   withdrawFromChest,
 } from '../../core/engine/sandboxEngine';
 import {
@@ -2757,6 +2763,7 @@ export function InteractionModal({
               <div className="space-y-2">
                 {ESTATE_UPGRADES.map((u) => {
                   const installed = Boolean(prop.estateUpgrades?.[u.id]);
+                  const price = getEstateUpgradePrice(slot, u.id);
                   return (
                     <div
                       key={u.id}
@@ -2777,14 +2784,14 @@ export function InteractionModal({
                       ) : (
                         <button
                           type="button"
-                          disabled={inventory.gold < u.price}
+                          disabled={inventory.gold < price}
                           onClick={async () => {
                             sfxEngine.playCoin();
                             await onUpdateSlot((s) => buyEstateUpgrade(s, u.id));
                           }}
                           className="shrink-0 border border-[#A67C37] bg-[#1E1B18] px-3 py-1.5 font-mono text-[11px] font-semibold text-[#F4EFE6] hover:bg-[#A67C37] hover:text-[#1E1B18] disabled:opacity-45"
                         >
-                          {u.price}g
+                          {price}g
                         </button>
                       )}
                     </div>
@@ -3539,6 +3546,11 @@ export function InteractionModal({
                 <div className="border-l-2 border-[#8B2635] bg-[#EAE2D3]/70 px-3 py-2 text-xs italic text-[#1E1B18]">
                   &ldquo;Welcome home, {character.name}. Set down your pack and catch your breath—I&rsquo;ve kept the hearth warm.&rdquo;
                 </div>
+                {prop.lastSpouseGardenNote && (
+                  <div className="border border-[#3A5A40]/50 bg-[#3A5A40]/10 px-3 py-1.5 text-xs font-semibold text-[#3A5A40]">
+                    ✦ {prop.lastSpouseGardenNote}
+                  </div>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -3724,6 +3736,105 @@ export function InteractionModal({
               </button>
             </div>
           )}
+
+          {entity.kind === 'garden_plot' && (() => {
+            const plotIdx = Number(entity.id.replace('garden_plot_', '')) || 0;
+            const plots = ensureGardenPlots(prop);
+            const plot = plots[plotIdx];
+            const spec = plot?.seedId ? GARDEN_SEED_SPECS[plot.seedId] : undefined;
+            const ownedSeeds = inventory.items.filter(
+              (i) => Boolean(GARDEN_SEED_SPECS[i.templateId]) && i.quantity > 0
+            );
+            return (
+              <div className="space-y-3">
+                <div className="border border-[#C8BFA8] bg-[#EAE2D3] px-3 py-2 text-xs">
+                  <div className="font-display font-bold text-[#1E1B18]">
+                    Plot {plotIdx + 1}:{' '}
+                    {!plot?.seedId
+                      ? 'Empty Tilled Soil'
+                      : plot.readyToHarvest
+                        ? `${spec?.label ?? plot.seedId} (Ready to Harvest!)`
+                        : `${spec?.label ?? plot.seedId} (${plot.growthProgress}/${plot.daysRequired} days)`}
+                  </div>
+                  {plot?.seedId && !plot.readyToHarvest && (
+                    <div className="mt-0.5 font-mono text-[11px] text-[#3A5A40]">
+                      {plot.wateredToday
+                        ? '✦ Watered Today (+2 growth on next day)'
+                        : 'Dry Soil (+1 growth on next day — water for +2)'}
+                    </div>
+                  )}
+                </div>
+
+                {!plot?.seedId ? (
+                  ownedSeeds.length === 0 ? (
+                    <p className="text-xs italic text-[#5C5346]">
+                      No alchemy seeds in pack. Buy seeds from General Merchants, Sylvanreach, or the Night Broker.
+                    </p>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {ownedSeeds.map((seed) => {
+                        const sSpec = GARDEN_SEED_SPECS[seed.templateId];
+                        return (
+                          <div
+                            key={seed.id}
+                            className="flex items-center justify-between gap-2 border border-[#C8BFA8] bg-[#EAE2D3]/70 px-3 py-1.5 text-xs"
+                          >
+                            <div className="flex items-center gap-2">
+                              <ItemIconCanvas item={seed} size={20} />
+                              <div>
+                                <div className="font-semibold text-[#1E1B18]">
+                                  {seed.name} (x{seed.quantity})
+                                </div>
+                                <div className="text-[10px] text-[#5C5346]">
+                                  Grows in {sSpec?.daysRequired} days &rarr; {sSpec?.label}
+                                </div>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                sfxEngine.playPageTurn();
+                                void onUpdateSlot((s) =>
+                                  plantSeedInGarden(s, plotIdx, seed.templateId)
+                                );
+                              }}
+                              className="border border-[#3A5A40] bg-[#3A5A40] px-2.5 py-1 font-display text-[10px] font-bold uppercase text-[#F4EFE6]"
+                            >
+                              Plant
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )
+                ) : plot.readyToHarvest ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sfxEngine.playLevelUp();
+                      void onUpdateSlot((s) => harvestGardenPlot(s, plotIdx).slot);
+                      onClose();
+                    }}
+                    className="wax-seal w-full border border-[#470E16] px-4 py-2 font-display text-xs font-bold uppercase text-[#F4EFE6]"
+                  >
+                    Harvest {spec?.label ?? 'Herb'}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={plot.wateredToday}
+                    onClick={() => {
+                      sfxEngine.playCoin();
+                      void onUpdateSlot((s) => waterGardenPlot(s, plotIdx));
+                    }}
+                    className="w-full border border-[#3B6291] bg-[#3B6291] px-4 py-2 font-display text-xs font-bold uppercase text-[#F4EFE6] disabled:opacity-45"
+                  >
+                    {plot.wateredToday ? 'Already Watered Today' : 'Water Plot (+1 Bonus Growth)'}
+                  </button>
+                )}
+              </div>
+            );
+          })()}
         </div>
       </div>
     </div>

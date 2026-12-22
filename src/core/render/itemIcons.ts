@@ -854,6 +854,45 @@ export function drawItemPixelIcon(
       px(5, 11, 2, 2, '#5E3D25');
       return;
     }
+    if (tpl.startsWith('seed_')) {
+      const accent =
+        tpl === 'seed_crimson_herb'
+          ? '#D94352'
+          : tpl === 'seed_moonleaf'
+            ? '#88D4E8'
+            : tpl === 'seed_ember_root'
+              ? '#E66B27'
+              : tpl === 'seed_nightshade'
+                ? '#9B6EE8'
+                : '#D17BFF';
+      px(6, 7, 12, 13, '#8C5E3C');
+      px(8, 5, 8, 3, '#A67C37');
+      px(9, 10, 6, 7, accent);
+      return;
+    }
+    if (
+      tpl === 'crimson_herb' ||
+      tpl === 'moonleaf' ||
+      tpl === 'ember_root' ||
+      tpl === 'nightshade_lotus' ||
+      tpl === 'void_blossom'
+    ) {
+      const leaf =
+        tpl === 'crimson_herb'
+          ? '#C93A4D'
+          : tpl === 'moonleaf'
+            ? '#7BCFE0'
+            : tpl === 'ember_root'
+              ? '#E66B27'
+              : tpl === 'nightshade_lotus'
+                ? '#7E4BC4'
+                : '#B983FF';
+      px(10, 13, 4, 7, '#346B2A');
+      px(5, 6, 6, 7, leaf);
+      px(13, 5, 6, 7, leaf);
+      px(9, 4, 6, 5, '#F7D046');
+      return;
+    }
     if (tpl === 'wild_herbs') {
       px(10, 12, 4, 8, '#346B2A');
       px(5, 6, 6, 7, '#4B943D');

@@ -8,6 +8,7 @@ import type {
   CompanionState,
   EquipmentSlot,
   EstateUpgradeId,
+  GardenPlot,
   GuildRank,
   InventoryItem,
   PetId,
@@ -60,7 +61,30 @@ export const ESTATE_UPGRADES: EstateUpgradeDef[] = [
     description:
       'Expands shared vault capacity (120 slots) linked across all properties you own in any kingdom.',
   },
+  {
+    id: 'alchemy_garden',
+    name: 'Alchemy Herb Garden',
+    price: 400,
+    description:
+      'Unlocks 6 fertile herb plots in your estate courtyard (25% off for Elves or Sylvanreach estates).',
+  },
 ];
+
+export function getEstateUpgradePrice(
+  slot: SaveSlotData,
+  upgradeId: EstateUpgradeId
+): number {
+  const def = ESTATE_UPGRADES.find((u) => u.id === upgradeId);
+  if (!def) return 0;
+  if (
+    upgradeId === 'alchemy_garden' &&
+    (slot.character.race === 'elf' ||
+      (slot.property?.ownedEstateZones ?? []).includes('sylvanreach'))
+  ) {
+    return Math.round(def.price * 0.75);
+  }
+  return def.price;
+}
 
 export function getPropertyState(slot: SaveSlotData): PropertyState {
   return (
@@ -628,7 +652,7 @@ export function processDailySandboxTick(slot: SaveSlotData): SaveSlotData {
     });
   }
 
-  return {
+  return advanceGardenDay({
     ...slot,
     worldState: {
       ...slot.worldState,
@@ -651,7 +675,7 @@ export function processDailySandboxTick(slot: SaveSlotData): SaveSlotData {
       return idx === 0 && existingActive ? existingActive : fresh;
     }),
     chronicles: [...extraChronicles, ...slot.chronicles].slice(0, 100),
-  };
+  }, daysPassed);
 }
 
 export function setCompanionStance(
@@ -775,7 +799,8 @@ export function buyEstateUpgrade(
 ): SaveSlotData {
   const prop = getPropertyState(slot);
   const def = ESTATE_UPGRADES.find((u) => u.id === upgradeId);
-  if (!def || prop.estateUpgrades?.[upgradeId] || slot.inventory.gold < def.price) {
+  const price = getEstateUpgradePrice(slot, upgradeId);
+  if (!def || prop.estateUpgrades?.[upgradeId] || slot.inventory.gold < price) {
     return slot;
   }
   return {
@@ -783,11 +808,15 @@ export function buyEstateUpgrade(
     updatedAt: new Date().toISOString(),
     inventory: {
       ...slot.inventory,
-      gold: slot.inventory.gold - def.price,
+      gold: slot.inventory.gold - price,
     },
     property: {
       ...prop,
       vaultCapacity: upgradeId === 'family_vault' ? 120 : (prop.vaultCapacity ?? 40),
+      gardenPlots:
+        upgradeId === 'alchemy_garden'
+          ? ensureGardenPlots(prop)
+          : prop.gardenPlots,
       estateUpgrades: {
         ...(prop.estateUpgrades ?? {}),
         [upgradeId]: true,
@@ -800,7 +829,7 @@ export function buyEstateUpgrade(
         hour: slot.worldState.hour,
         locationId: 'player_estate',
         category: 'milestone' as const,
-        text: `Installed ${def.name} in your Personal Estate (${def.price}g).`,
+        text: `Installed ${def.name} in your Personal Estate (${price}g).`,
       },
       ...slot.chronicles,
     ].slice(0, 100),
@@ -887,7 +916,7 @@ export function restInCanopyBed(
       ],
     },
   };
-  return next;
+  return advanceGardenDay(next, 1);
 }
 
 // ==========================================
@@ -1444,5 +1473,238 @@ export function claimSpireBossChest(
   return {
     slot: updated,
     rewardSummary: `+${gold}g · +${merit} Guild Merit${tpl ? ` · ${tpl.name}` : ''}`,
+  };
+}
+
+// ==========================================
+// ALCHEMY GARDEN (PERSONAL ESTATE)
+// ==========================================
+export interface GardenSeedSpec {
+  seedId: string;
+  herbId: string;
+  daysRequired: number;
+  label: string;
+}
+
+export const GARDEN_SEED_SPECS: Record<string, GardenSeedSpec> = {
+  seed_crimson_herb: {
+    seedId: 'seed_crimson_herb',
+    herbId: 'crimson_herb',
+    daysRequired: 2,
+    label: 'Crimson Herb',
+  },
+  seed_moonleaf: {
+    seedId: 'seed_moonleaf',
+    herbId: 'moonleaf',
+    daysRequired: 2,
+    label: 'Moonleaf',
+  },
+  seed_ember_root: {
+    seedId: 'seed_ember_root',
+    herbId: 'ember_root',
+    daysRequired: 3,
+    label: 'Ember Root',
+  },
+  seed_nightshade: {
+    seedId: 'seed_nightshade',
+    herbId: 'nightshade_lotus',
+    daysRequired: 4,
+    label: 'Nightshade Lotus',
+  },
+  seed_void_blossom: {
+    seedId: 'seed_void_blossom',
+    herbId: 'void_blossom',
+    daysRequired: 5,
+    label: 'Void Blossom',
+  },
+};
+
+export function ensureGardenPlots(prop: PropertyState): GardenPlot[] {
+  const existing = prop.gardenPlots ?? [];
+  return Array.from({ length: 6 }, (_, idx) => {
+    const found = existing.find((p) => p.plotIndex === idx);
+    return (
+      found ?? {
+        plotIndex: idx,
+        seedId: null,
+        growthProgress: 0,
+        daysRequired: 0,
+        wateredToday: false,
+        readyToHarvest: false,
+      }
+    );
+  });
+}
+
+export function plantSeedInGarden(
+  slot: SaveSlotData,
+  plotIndex: number,
+  seedId: string
+): SaveSlotData {
+  const spec = GARDEN_SEED_SPECS[seedId];
+  const prop = getPropertyState(slot);
+  if (!spec || !prop.estateUpgrades?.alchemy_garden) return slot;
+  const seedItem = slot.inventory.items.find((i) => i.templateId === seedId);
+  if (!seedItem || seedItem.quantity < 1) return slot;
+
+  const plots = ensureGardenPlots(prop);
+  const target = plots[plotIndex];
+  if (!target || target.seedId) return slot;
+
+  const nextItems = slot.inventory.items
+    .map((i) => (i.id === seedItem.id ? { ...i, quantity: i.quantity - 1 } : i))
+    .filter((i) => i.quantity > 0);
+
+  const nextPlots = plots.map((p) =>
+    p.plotIndex === plotIndex
+      ? {
+          plotIndex,
+          seedId,
+          growthProgress: 0,
+          daysRequired: spec.daysRequired,
+          wateredToday: false,
+          readyToHarvest: false,
+        }
+      : p
+  );
+
+  return {
+    ...slot,
+    updatedAt: new Date().toISOString(),
+    inventory: { ...slot.inventory, items: nextItems },
+    property: { ...prop, gardenPlots: nextPlots },
+  };
+}
+
+export function waterGardenPlot(
+  slot: SaveSlotData,
+  plotIndex: number
+): SaveSlotData {
+  const prop = getPropertyState(slot);
+  if (!prop.estateUpgrades?.alchemy_garden) return slot;
+  const plots = ensureGardenPlots(prop);
+  const target = plots[plotIndex];
+  if (!target || !target.seedId || target.readyToHarvest || target.wateredToday) {
+    return slot;
+  }
+  const nextPlots = plots.map((p) =>
+    p.plotIndex === plotIndex ? { ...p, wateredToday: true } : p
+  );
+  return {
+    ...slot,
+    updatedAt: new Date().toISOString(),
+    property: { ...prop, gardenPlots: nextPlots },
+  };
+}
+
+export function harvestGardenPlot(
+  slot: SaveSlotData,
+  plotIndex: number
+): { slot: SaveSlotData; summary: string } {
+  const prop = getPropertyState(slot);
+  const plots = ensureGardenPlots(prop);
+  const target = plots[plotIndex];
+  if (!target || !target.seedId || !target.readyToHarvest) {
+    return { slot, summary: '' };
+  }
+  const spec = GARDEN_SEED_SPECS[target.seedId];
+  const herbTpl = spec ? ITEM_TEMPLATES[spec.herbId] : undefined;
+  if (!spec || !herbTpl) return { slot, summary: '' };
+
+  const hasSylvanPerk =
+    slot.character.race === 'elf' ||
+    (prop.ownedEstateZones ?? []).includes('sylvanreach');
+  const yieldQty = hasSylvanPerk && Math.random() < 0.35 ? 2 : 1;
+
+  let nextItems = mergeInventoryItem(
+    slot.inventory.items,
+    { ...herbTpl, quantity: yieldQty },
+    slot.slotId
+  );
+
+  const notes: string[] = [`+${yieldQty} ${herbTpl.name}`];
+  if (Math.random() < 0.25) {
+    const seedTpl = ITEM_TEMPLATES[spec.seedId];
+    if (seedTpl) {
+      nextItems = mergeInventoryItem(
+        nextItems,
+        { ...seedTpl, quantity: 1 },
+        slot.slotId
+      );
+      notes.push(`+1 ${seedTpl.name} (Seed Refund)`);
+    }
+  }
+  if (spec.seedId === 'seed_void_blossom' && Math.random() < 0.22) {
+    const catTpl = ITEM_TEMPLATES.monster_core ?? ITEM_TEMPLATES.blood_vial;
+    if (catTpl) {
+      nextItems = mergeInventoryItem(
+        nextItems,
+        { ...catTpl, quantity: 1 },
+        slot.slotId
+      );
+      notes.push(`+1 ${catTpl.name}`);
+    }
+  }
+
+  const nextPlots = plots.map((p) =>
+    p.plotIndex === plotIndex
+      ? {
+          plotIndex,
+          seedId: null,
+          growthProgress: 0,
+          daysRequired: 0,
+          wateredToday: false,
+          readyToHarvest: false,
+        }
+      : p
+  );
+
+  return {
+    summary: `Harvested ${notes.join(', ')}!`,
+    slot: {
+      ...slot,
+      updatedAt: new Date().toISOString(),
+      inventory: { ...slot.inventory, items: nextItems },
+      property: { ...prop, gardenPlots: nextPlots },
+    },
+  };
+}
+
+export function advanceGardenDay(
+  slot: SaveSlotData,
+  daysPassed = 1
+): SaveSlotData {
+  const prop = getPropertyState(slot);
+  if (!prop.estateUpgrades?.alchemy_garden) return slot;
+  const plots = ensureGardenPlots(prop);
+  const hasSpouse = Boolean(slot.character.spouseCompanionId && slot.character.spouseName);
+  let spouseTended = false;
+
+  const nextPlots = plots.map((p) => {
+    if (!p.seedId || p.readyToHarvest) return p;
+    const step = p.wateredToday ? 2 : 1;
+    const nextProgress = Math.min(
+      p.daysRequired,
+      p.growthProgress + step + Math.max(0, daysPassed - 1)
+    );
+    const ready = nextProgress >= p.daysRequired;
+    if (!ready && hasSpouse) spouseTended = true;
+    return {
+      ...p,
+      growthProgress: nextProgress,
+      readyToHarvest: ready,
+      wateredToday: !ready && hasSpouse,
+    };
+  });
+
+  return {
+    ...slot,
+    property: {
+      ...prop,
+      gardenPlots: nextPlots,
+      lastSpouseGardenNote: spouseTended
+        ? `${slot.character.spouseName} tended the Alchemy Garden today.`
+        : prop.lastSpouseGardenNote ?? null,
+    },
   };
 }

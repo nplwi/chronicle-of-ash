@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Award, BookOpen, CheckCircle2, Lock, Skull, Trophy, Users, X } from 'lucide-react';
+import { Award, BookOpen, CheckCircle2, Crown, Lock, Medal, Skull, Trophy, Users, X } from 'lucide-react';
 import { ACHIEVEMENTS } from '../core/data/achievements';
 import { RACE_BY_ID, RACE_CATALOG } from '../core/data/races';
 import { formatGold } from '../core/engine/worldActions';
@@ -62,7 +62,7 @@ export function CompendiumModal({
   onClose,
   compendium,
 }: CompendiumModalProps) {
-  const [tab, setTab] = useState<'races' | 'bestiary' | 'hall_of_fame' | 'deeds'>('races');
+  const [tab, setTab] = useState<'races' | 'bestiary' | 'hall_of_fame' | 'deeds' | 'spire'>('races');
   const [expandedBioId, setExpandedBioId] = useState<string | null>(null);
 
   if (!isOpen) return null;
@@ -156,6 +156,18 @@ export function CompendiumModal({
             </button>
             <button
               type="button"
+              onClick={() => setTab('spire')}
+              className={`inline-flex items-center gap-1.5 border px-3 py-1.5 text-xs font-semibold ${
+                tab === 'spire'
+                  ? 'border-[#8B2635] bg-[#8B2635] text-[#F4EFE6]'
+                  : 'border-[#C8BFA8] bg-[#F4EFE6] text-[#1E1B18]'
+              }`}
+            >
+              <Crown className="h-3.5 w-3.5" />
+              <span>Spire Records</span>
+            </button>
+            <button
+              type="button"
               onClick={onClose}
               className="ml-2 border border-[#C8BFA8] bg-[#F4EFE6] p-1.5 text-[#1E1B18] transition-colors hover:bg-[#E2D8C5]"
               aria-label="Close Compendium"
@@ -167,7 +179,77 @@ export function CompendiumModal({
 
         {/* Entries */}
         <div className="max-h-[68vh] divide-y divide-[#C8BFA8] overflow-y-auto px-6 py-2">
-          {tab === 'deeds'
+          {tab === 'spire' ? (
+            <div className="space-y-3 py-3">
+              <div className="flex items-center justify-between border border-[#A67C37] bg-[#1E1915] px-4 py-3 text-[#F4EFE6]">
+                <div>
+                  <div className="font-display text-xs font-bold uppercase tracking-widest text-[#C99E4C]">
+                    Endless Spire — Global Best Floor
+                  </div>
+                  <div className="text-[11px] text-[#C8BFA8]">
+                    Highest floor reached across all ledgers and generations
+                  </div>
+                </div>
+                <div className="font-mono text-2xl font-bold text-[#F7D046]">
+                  Floor {compendium.spireBestFloor ?? 0}
+                </div>
+              </div>
+              {(compendium.spireRecords ?? []).length === 0 ? (
+                <p className="py-6 text-center text-sm italic text-[#5C5346]">
+                  No Spire ascents recorded yet. Enter the Endless Spire Gate in the Abyssal Rift.
+                </p>
+              ) : (
+                <div className="divide-y divide-[#C8BFA8] border border-[#C8BFA8] bg-[#EAE2D3]/60">
+                  {(compendium.spireRecords ?? []).map((rec, idx) => {
+                    const medalCol =
+                      idx === 0
+                        ? 'text-[#D4AF37]'
+                        : idx === 1
+                          ? 'text-[#A6A6A6]'
+                          : idx === 2
+                            ? 'text-[#CD7F32]'
+                            : 'text-[#5C5346]';
+                    const raceName = RACE_BY_ID[rec.race]?.name ?? rec.race;
+                    return (
+                      <div
+                        key={rec.id}
+                        className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs"
+                      >
+                        <div className="flex items-center gap-3">
+                          <div className={`flex w-6 items-center justify-center font-mono font-bold ${medalCol}`}>
+                            {idx < 3 ? <Medal className="h-4 w-4" /> : `#${idx + 1}`}
+                          </div>
+                          <PlayerPortraitCanvas
+                            race={rec.race}
+                            equippedTool={null}
+                            bodyArmorTier="none"
+                            hasShield={false}
+                            weaponEnchantment={null}
+                            size={32}
+                            scale={1.0}
+                          />
+                          <div>
+                            <div className="font-display font-bold text-[#1E1B18]">
+                              {rec.characterName}{' '}
+                              <span className="font-mono text-[10px] text-[#7A5C29]">
+                                Gen. {rec.generation}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-[#5C5346]">
+                              {raceName} &middot; Day {rec.dayReached}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="font-mono text-sm font-bold text-[#8B2635]">
+                          Floor {rec.floor}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : tab === 'deeds'
             ? ACHIEVEMENTS.map((deed) => {
                 const isDone = unlockedDeeds.has(deed.id);
                 return (

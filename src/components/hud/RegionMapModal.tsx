@@ -52,6 +52,7 @@ const CARTOGRAPHY_NODES: MapNode[] = [
   { id: 'scorched_crags', name: 'Scorched Crags', sub: 'Lv. 15–30', x: 375, y: 162, kind: 'wilds' },
   { id: 'grog_krag', name: 'Grog-Krag', sub: 'Ogre · Goblin', x: 365, y: 245, kind: 'settlement' },
   { id: 'abyssal_sanctum', name: 'Abyssal Sanctum', sub: '5-Floor Dungeon', x: 400, y: 95, kind: 'dungeon' },
+  { id: 'endless_spire', name: 'Endless Spire', sub: 'Infinite Tower', x: 448, y: 148, kind: 'dungeon' },
   { id: 'abyssal_rift', name: 'Abyssal Rift', sub: 'Lv. 30+', x: 418, y: 198, kind: 'wilds' },
   { id: 'ignis_abyss', name: 'Ignis Citadel', sub: 'Archdemon · Minotaur', x: 412, y: 272, kind: 'settlement' },
 ];
@@ -70,6 +71,7 @@ const CARTOGRAPHY_ROADS: [string, string][] = [
   ['scorched_crags', 'grog_krag'],
   ['scorched_crags', 'abyssal_sanctum'],
   ['scorched_crags', 'abyssal_rift'],
+  ['abyssal_rift', 'endless_spire'],
   ['abyssal_rift', 'ignis_abyss'],
   ['grog_krag', 'shadowport'],
 ];

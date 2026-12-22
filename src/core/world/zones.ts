@@ -441,6 +441,16 @@ export const WORLD_ZONES: Record<string, ZoneDefinition> = {
         strikeable: false,
         solidRadius: 9,
       },
+      {
+        id: 'rift_spire_gate',
+        kind: 'spire_gate',
+        name: 'Endless Spire Gate',
+        subtitle: 'Abyssal Tower — Infinite Floors, 5-Floor Bosses & Leaderboard',
+        tx: 16.5,
+        ty: 2.5,
+        strikeable: false,
+        solidRadius: 11,
+      },
     ],
     defaultSpawn: { x: 2.5 * TILE_SIZE, y: 4.5 * TILE_SIZE },
     ambientBg: '#1F1115',
@@ -885,6 +895,74 @@ export const WORLD_ZONES: Record<string, ZoneDefinition> = {
     ],
     defaultSpawn: { x: 8.5 * TILE_SIZE, y: 10.5 * TILE_SIZE },
     ambientBg: '#1E1712',
+    portals: [],
+    monsterSpawns: [],
+  },
+
+  endless_spire: {
+    id: 'endless_spire',
+    name: 'Endless Spire',
+    levelRange: 'Infinite Tower',
+    region: 'Abyssal Horizon',
+    cols: 32,
+    rows: 24,
+    grid: (() => {
+      const cols = 32;
+      const rows = 24;
+      const g: TileType[][] = Array.from({ length: rows }, (_, y) =>
+        Array.from({ length: cols }, (_, x) => {
+          if (x === 0 || y === 0 || x === cols - 1 || y === rows - 1) return 'wall';
+          if (x === 1 || y === 1 || x === cols - 2 || y === rows - 2) return 'wall';
+          if (
+            (x >= 13 && x <= 18 && y >= 2 && y <= 21) ||
+            (x >= 4 && x <= 27 && y >= 7 && y <= 17)
+          ) {
+            return 'wilds_path';
+          }
+          return 'dirt';
+        })
+      );
+      // Four symmetrical stone pillars for tactical cover
+      g[9][9] = 'wall';
+      g[9][22] = 'wall';
+      g[15][9] = 'wall';
+      g[15][22] = 'wall';
+      return g;
+    })(),
+    entities: [
+      {
+        id: 'spire_stairs_up',
+        kind: 'spire_stairs',
+        name: 'Ascension Staircase',
+        subtitle: 'Clear all foes to ascend or extract [E]',
+        tx: 16.0,
+        ty: 3.5,
+        strikeable: false,
+        solidRadius: 10,
+      },
+      {
+        id: 'spire_boss_chest',
+        kind: 'spire_chest',
+        name: 'Spire Warden Chest',
+        subtitle: 'Boss Floor Treasure — Claim Rewards [E]',
+        tx: 12.5,
+        ty: 4.5,
+        strikeable: false,
+        solidRadius: 10,
+      },
+      {
+        id: 'spire_recovery_shrine',
+        kind: 'spire_shrine',
+        name: 'Recovery Shrine',
+        subtitle: 'Restore 50% HP/MP or Claim Spire Boon [E]',
+        tx: 19.5,
+        ty: 4.5,
+        strikeable: false,
+        solidRadius: 10,
+      },
+    ],
+    defaultSpawn: { x: 16.0 * TILE_SIZE, y: 19.5 * TILE_SIZE },
+    ambientBg: '#120E18',
     portals: [],
     monsterSpawns: [],
   },

@@ -41,6 +41,7 @@ import {
   awardGuildMerit,
   completeArenaTournament,
   getArenaEntryFee,
+  getSpireFloorConfig,
   setCompanionStance,
 } from '../core/engine/sandboxEngine';
 import {
@@ -145,6 +146,7 @@ export function GameHud({ slot }: GameHudProps) {
     recordCombatVictory,
     recordPlayerDefeat,
     retireActiveCharacter,
+    recordSpireFloor,
     discoverRace,
     updateSlot,
     achievementToasts,
@@ -220,6 +222,20 @@ export function GameHud({ slot }: GameHudProps) {
     wave: number;
     totalWaves: number;
   } | null>(null);
+  const [activeSpire, setActiveSpire] = useState<{
+    floor: number;
+    cleared: boolean;
+    chestClaimed: boolean;
+    shrineUsed: boolean;
+    boon: 'dmg' | 'def' | null;
+  } | null>(null);
+  const [spireToast, setSpireToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!spireToast) return;
+    const t = window.setTimeout(() => setSpireToast(null), 5500);
+    return () => window.clearTimeout(t);
+  }, [spireToast]);
   const [arenaToast, setArenaToast] = useState<{
     kind: 'victory' | 'defeat';
     tierName: string;
@@ -448,6 +464,37 @@ export function GameHud({ slot }: GameHudProps) {
 
   const handlePlayerDamaged = (damage: number) => {
     if (character.vitals.hp - damage <= 0) {
+      if (activeSpire && worldState.currentLocationId === 'endless_spire') {
+        const reached = activeSpire.floor;
+        void recordSpireFloor(reached);
+        setActiveSpire(null);
+        setSpireToast(
+          `Fell on Spire Floor ${reached} (Best: ${Math.max(slot.spireHighestFloor ?? 0, reached)}) — Extracted safely at 1 HP (Ironman intact).`
+        );
+        void updateSlot((s) => ({
+          ...s,
+          worldState: {
+            ...s.worldState,
+            currentLocationId: 'abyssal_rift',
+          },
+          character: {
+            ...s.character,
+            vitals: { ...s.character.vitals, hp: 1 },
+          },
+          chronicles: [
+            {
+              id: `chronicle-${s.slotId}-spire-ko-${Date.now()}`,
+              day: s.worldState.day,
+              hour: s.worldState.hour,
+              locationId: 'abyssal_rift',
+              category: 'combat' as const,
+              text: `Fell on Endless Spire Floor ${reached} and was pulled back to the Abyssal Rift at 1 HP.`,
+            },
+            ...s.chronicles,
+          ].slice(0, 100),
+        }));
+        return;
+      }
       if (activeArena) {
         const lostDef = ARENA_TIERS.find((t) => t.tier === activeArena.tier);
         setActiveArena(null);
@@ -604,6 +651,13 @@ export function GameHud({ slot }: GameHudProps) {
               });
             }
           }
+        }}
+        activeSpire={activeSpire}
+        onSpireFloorClear={() => {
+          if (!activeSpire) return;
+          const clearedFloor = activeSpire.floor;
+          setActiveSpire((prev) => (prev ? { ...prev, cleared: true } : null));
+          void recordSpireFloor(clearedFloor);
         }}
         isModalOpen={
           Boolean(activeEntity) ||
@@ -1632,8 +1686,115 @@ export function GameHud({ slot }: GameHudProps) {
             setActiveEntity(null);
             setActiveArena({ tier, wave: 1, totalWaves: def.waves });
           }}
+          activeSpire={activeSpire}
+          onStartSpire={(startFloor) => {
+            setActiveSpire({
+              floor: startFloor,
+              cleared: false,
+              chestClaimed: false,
+              shrineUsed: false,
+              boon: null,
+            });
+            void updateSlot((s) => ({
+              ...s,
+              worldState: {
+                ...s.worldState,
+                currentLocationId: 'endless_spire',
+              },
+            }));
+          }}
+          onAscendSpire={() => {
+            setActiveSpire((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    floor: prev.floor + 1,
+                    cleared: false,
+                    chestClaimed: false,
+                    shrineUsed: false,
+                  }
+                : null
+            );
+          }}
+          onExtractSpire={() => {
+            const floorReached = activeSpire?.floor ?? 1;
+            setActiveSpire(null);
+            setSpireToast(
+              `Extracted from Endless Spire Floor ${floorReached} with all rewards! (Best: Floor ${Math.max(slot.spireHighestFloor ?? 0, floorReached)})`
+            );
+            void updateSlot((s) => ({
+              ...s,
+              worldState: {
+                ...s.worldState,
+                currentLocationId: 'abyssal_rift',
+              },
+            }));
+          }}
+          onClaimSpireChest={() => {
+            setActiveSpire((prev) =>
+              prev ? { ...prev, chestClaimed: true } : null
+            );
+          }}
+          onUseSpireShrine={(choice) => {
+            if (choice === 'heal') {
+              void updateSlot((s) => ({
+                ...s,
+                character: {
+                  ...s.character,
+                  vitals: {
+                    ...s.character.vitals,
+                    hp: Math.min(
+                      s.character.vitals.maxHp,
+                      s.character.vitals.hp + Math.round(s.character.vitals.maxHp * 0.5)
+                    ),
+                    mp: Math.min(
+                      s.character.vitals.maxMp,
+                      s.character.vitals.mp + Math.round(s.character.vitals.maxMp * 0.5)
+                    ),
+                  },
+                },
+              }));
+              setActiveSpire((prev) => (prev ? { ...prev, shrineUsed: true } : null));
+            } else {
+              setActiveSpire((prev) =>
+                prev ? { ...prev, shrineUsed: true, boon: choice } : null
+              );
+            }
+          }}
         />
       </ModalErrorBoundary>
+
+      {worldState.currentLocationId === 'endless_spire' && activeSpire && (() => {
+        const cfg = getSpireFloorConfig(activeSpire.floor);
+        return (
+          <div
+            style={{ top: isMobileViewport ? 'max(3.6rem, calc(env(safe-area-inset-top) + 3rem))' : 'max(0.75rem, env(safe-area-inset-top))' }}
+            className="pointer-events-none fixed inset-x-0 z-30 flex justify-center px-3"
+          >
+            <div className="parchment-surface brass-bezel px-3.5 py-1 text-center shadow-lg">
+              <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#8B2635]">
+                FLOOR {activeSpire.floor} &mdash; BEST: {Math.max(slot.spireHighestFloor ?? 0, activeSpire.floor)}
+              </div>
+              <div className="font-mono text-[9px] text-[#5C5346]">
+                {cfg.biome.name}
+                {cfg.affix ? ` · ✦ ${cfg.affix.name}` : ''}
+                {activeSpire.boon ? ` · Boon: +15% ${activeSpire.boon.toUpperCase()}` : ''}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {spireToast && (
+        <div className="pointer-events-none fixed top-20 left-1/2 z-50 -translate-x-1/2 px-4">
+          <div
+            onClick={() => setSpireToast(null)}
+            className="pointer-events-auto cursor-pointer border-2 border-[#A67C37] bg-[#1E1915]/95 px-4 py-2 text-center font-mono text-xs text-[#F7D046] shadow-2xl"
+          >
+            {spireToast}
+          </div>
+        </div>
+      )}
 
       {activeArena && (
         <div className="pointer-events-none fixed inset-x-0 top-3 z-30 flex justify-center">

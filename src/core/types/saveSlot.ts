@@ -73,7 +73,10 @@ export type AchievementId =
   | 'pit_legend'
   | 'abyss_conqueror'
   | 'lore_seeker'
-  | 'soulbound';
+  | 'soulbound'
+  | 'spire_ascendant'
+  | 'abyssal_climber'
+  | 'eternal_sovereign';
 
 export interface CharacterState {
   name: string;
@@ -361,6 +364,8 @@ export interface SaveSlotData {
   ironman?: boolean;
   isFallen?: boolean;
   isRetired?: boolean;
+  spireHighestFloor?: number;
+  spireCheckpoint?: number;
   worldState: WorldState;
   character: CharacterState;
   inventory: InventoryState;
@@ -431,10 +436,22 @@ export interface HallOfFameEntry {
   archivedItems?: ArchivedAncestorItem[];
 }
 
+export interface SpireRecord {
+  id: string;
+  characterName: string;
+  generation: number;
+  race: RaceId;
+  floor: number;
+  dayReached: number;
+  timestamp: string;
+}
+
 export interface CompendiumData {
   discoveredRaces: Partial<Record<RaceId, DiscoveredRaceRecord>>;
   discoveredMonsters?: Record<string, DiscoveredMonsterRecord>;
   hallOfFame?: HallOfFameEntry[];
   unlockedAchievements?: AchievementId[];
   heirloomClaims?: Record<string, HeirloomClaim>;
+  spireBestFloor?: number;
+  spireRecords?: SpireRecord[];
 }

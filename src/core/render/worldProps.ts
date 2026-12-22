@@ -381,7 +381,8 @@ export function drawWorldProp(
   } else if (
     entity.kind === 'storage_chest' ||
     entity.kind === 'locked_chest' ||
-    entity.kind === 'dungeon_chest'
+    entity.kind === 'dungeon_chest' ||
+    entity.kind === 'spire_chest'
   ) {
     ctx.fillStyle = 'rgba(24, 18, 14, 0.3)';
     ctx.fillRect(cx - 11, cy + 4, 22, 5);
@@ -464,6 +465,27 @@ export function drawWorldProp(
     }
     ctx.fillStyle = '#8C5E3C';
     ctx.fillRect(cx - 12, cy - 4, 24, 10);
+  } else if (entity.kind === 'spire_gate' || entity.kind === 'spire_stairs') {
+    ctx.fillStyle = '#241C18';
+    ctx.fillRect(cx - 15, cy - 19, 30, 29);
+    ctx.fillStyle = '#4B3E5E';
+    ctx.fillRect(cx - 14, cy - 18, 28, 27);
+    ctx.fillStyle = '#181124';
+    ctx.fillRect(cx - 9, cy - 12, 18, 21);
+    const pulse = Math.floor(timeMs / 280) % 2 === 0;
+    ctx.fillStyle = pulse ? '#B983FF' : '#7E4BC4';
+    ctx.fillRect(cx - 6, cy - 9, 12, 15);
+    ctx.fillStyle = '#F7D046';
+    ctx.fillRect(cx - 12, cy - 16, 4, 3);
+    ctx.fillRect(cx + 8, cy - 16, 4, 3);
+  } else if (entity.kind === 'spire_shrine') {
+    ctx.fillStyle = '#241C18';
+    ctx.fillRect(cx - 12, cy - 14, 24, 22);
+    ctx.fillStyle = '#52657A';
+    ctx.fillRect(cx - 11, cy - 13, 22, 20);
+    const pulse = Math.floor(timeMs / 320) % 2 === 0;
+    ctx.fillStyle = pulse ? '#6FE3C1' : '#3A9D82';
+    ctx.fillRect(cx - 5, cy - 9, 10, 10);
   } else if (entity.kind === 'dungeon_entrance') {
     ctx.fillStyle = '#241C18';
     ctx.fillRect(cx - 15, cy - 17, 30, 27);

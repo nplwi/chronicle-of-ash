@@ -40,6 +40,7 @@ import {
   canMarryCompanion,
   cancelStallListing,
   CHEST_DEED_PRICE,
+  claimSpireBossChest,
   COMPANION_GENDER_MAP,
   completeGuildErrand,
   depositToChest,
@@ -53,6 +54,7 @@ import {
   getGuildRankInfo,
   getPropertyDeedPrice,
   getPropertyState,
+  getSpireFloorConfig,
   giftToCompanion,
   HIREABLE_COMPANIONS,
   hireCompanion,
@@ -110,6 +112,18 @@ interface InteractionModalProps {
   onRetire?: (dynastyName?: string) => Promise<void>;
   onTriggerMetamorphosis?: (fromRace: RaceId, toRace: RaceId) => void;
   onStartArena?: (tier: ArenaTier) => void;
+  activeSpire?: {
+    floor: number;
+    cleared: boolean;
+    chestClaimed: boolean;
+    shrineUsed: boolean;
+    boon: 'dmg' | 'def' | null;
+  } | null;
+  onStartSpire?: (startFloor: number) => void;
+  onAscendSpire?: () => void;
+  onExtractSpire?: () => void;
+  onClaimSpireChest?: () => void;
+  onUseSpireShrine?: (choice: 'heal' | 'dmg' | 'def') => void;
 }
 
 const BOOK_STOCK: { key: keyof typeof ITEM_TEMPLATES; basePrice: number }[] = [
@@ -142,6 +156,12 @@ export function InteractionModal({
   onRetire,
   onTriggerMetamorphosis,
   onStartArena,
+  activeSpire,
+  onStartSpire,
+  onAscendSpire,
+  onExtractSpire,
+  onClaimSpireChest,
+  onUseSpireShrine,
 }: InteractionModalProps) {
   const [travelNotice, setTravelNotice] = useState<string | null>(null);
   const [stallPriceInput, setStallPriceInput] = useState<number>(15);
@@ -3549,6 +3569,161 @@ export function InteractionModal({
               </div>
             );
           })()}
+
+          {entity.kind === 'spire_gate' && (() => {
+            const best = slot.spireHighestFloor ?? 0;
+            const maxCp = slot.spireCheckpoint ?? 0;
+            const checkpoints: number[] = [];
+            for (let cp = 10; cp <= maxCp; cp += 10) checkpoints.push(cp);
+            return (
+              <div className="space-y-3">
+                <p className="text-xs text-[#5C5346]">
+                  An obsidian monolith spirals endlessly into the Abyssal Horizon.
+                  Defeat all foes on each floor to unlock the Ascension Staircase.
+                  Every 5th floor houses a <strong>Spire Warden</strong> Boss &amp; Treasure Chest.
+                  Defeat inside is <strong>non-lethal</strong> even in Ironman.
+                </p>
+                <div className="border border-[#A67C37] bg-[#EAE2D3] px-3 py-2 font-mono text-xs">
+                  Personal Best: <strong>Floor {best}</strong> &middot; Unlocked Checkpoint:{' '}
+                  <strong>{maxCp > 0 ? `Floor ${maxCp}` : 'None'}</strong>
+                </div>
+                <div className="space-y-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onStartSpire?.(1);
+                      onClose();
+                    }}
+                    className="wax-seal w-full border border-[#470E16] px-4 py-2 font-display text-xs font-bold uppercase text-[#F4EFE6]"
+                  >
+                    Enter Endless Spire (Floor 1)
+                  </button>
+                  {checkpoints.length > 0 && (
+                    <div className="grid grid-cols-2 gap-1.5 pt-1">
+                      {checkpoints.map((cp) => (
+                        <button
+                          key={cp}
+                          type="button"
+                          onClick={() => {
+                            onStartSpire?.(cp);
+                            onClose();
+                          }}
+                          className="border border-[#7A5C29] bg-[#1E1B18] px-3 py-1.5 font-mono text-xs font-semibold text-[#F7D046] hover:bg-[#2D231A]"
+                        >
+                          Warp to Floor {cp}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+
+          {entity.kind === 'spire_stairs' && activeSpire && (() => {
+            const nextCfg = getSpireFloorConfig(activeSpire.floor + 1);
+            const isBossCleared = activeSpire.cleared && activeSpire.floor % 5 === 0;
+            return (
+              <div className="space-y-3">
+                {!activeSpire.cleared ? (
+                  <p className="text-xs font-semibold text-[#8B2635]">
+                    The Ascension Staircase is sealed by abyssal wards. Defeat all remaining enemies on Floor {activeSpire.floor} to unlock it!
+                  </p>
+                ) : (
+                  <>
+                    <p className="text-xs text-[#3A5A40] font-semibold">
+                      Floor {activeSpire.floor} Cleared! Next: Floor {activeSpire.floor + 1} ({nextCfg.biome.name}
+                      {nextCfg.affix ? ` · Affix: ${nextCfg.affix.name}` : ''}).
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sfxEngine.playLevelUp();
+                        onAscendSpire?.();
+                        onClose();
+                      }}
+                      className="wax-seal w-full border border-[#470E16] px-4 py-2 font-display text-xs font-bold uppercase text-[#F4EFE6]"
+                    >
+                      Ascend to Floor {activeSpire.floor + 1}
+                    </button>
+                    {isBossCleared && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onExtractSpire?.();
+                          onClose();
+                        }}
+                        className="w-full border border-[#3A5A40] bg-[#3A5A40] px-4 py-2 font-display text-xs font-bold uppercase text-[#F4EFE6] hover:bg-[#2E4933]"
+                      >
+                        Extract (Leave with Rewards)
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+            );
+          })()}
+
+          {entity.kind === 'spire_chest' && activeSpire && (
+            <div className="space-y-3">
+              <p className="text-xs text-[#5C5346]">
+                The defeated Spire Warden&rsquo;s ironbound chest gleams with Abyssal gold, Guild Merit, and rare catalysts.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  sfxEngine.playCoin();
+                  void onUpdateSlot((s) => claimSpireBossChest(s, activeSpire.floor).slot);
+                  onClaimSpireChest?.();
+                  onClose();
+                }}
+                className="wax-seal w-full border border-[#470E16] px-4 py-2 font-display text-xs font-bold uppercase text-[#F4EFE6]"
+              >
+                Open Spire Warden Chest
+              </button>
+            </div>
+          )}
+
+          {entity.kind === 'spire_shrine' && activeSpire && (
+            <div className="space-y-2.5">
+              <p className="text-xs text-[#5C5346]">
+                The Recovery Shrine hums beside the stairs. Choose one blessing before ascending:
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  sfxEngine.playLevelUp();
+                  onUseSpireShrine?.('heal');
+                  onClose();
+                }}
+                className="w-full border border-[#3A5A40] bg-[#3A5A40] px-4 py-2 font-display text-xs font-bold uppercase text-[#F4EFE6] hover:bg-[#2E4933]"
+              >
+                Restore 50% HP &amp; MP
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  sfxEngine.playLevelUp();
+                  onUseSpireShrine?.('dmg');
+                  onClose();
+                }}
+                className="w-full border border-[#8B2635] bg-[#8B2635] px-4 py-2 font-display text-xs font-bold uppercase text-[#F4EFE6]"
+              >
+                Spire Boon: +15% Damage (This Run)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  sfxEngine.playLevelUp();
+                  onUseSpireShrine?.('def');
+                  onClose();
+                }}
+                className="w-full border border-[#7A5C29] bg-[#1E1B18] px-4 py-2 font-display text-xs font-bold uppercase text-[#F7D046]"
+              >
+                Spire Boon: +15% Defense (This Run)
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </div>

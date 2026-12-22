@@ -83,6 +83,24 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     titleReward: 'Soulbound Heart',
     description: 'Complete a Soulmate marriage ceremony.',
   },
+  {
+    id: 'spire_ascendant',
+    name: 'Spire Ascendant',
+    titleReward: 'Spire Ascendant',
+    description: 'Reach Floor 10 in the Endless Spire.',
+  },
+  {
+    id: 'abyssal_climber',
+    name: 'Abyssal Climber',
+    titleReward: 'Abyssal Climber',
+    description: 'Reach Floor 25 in the Endless Spire.',
+  },
+  {
+    id: 'eternal_sovereign',
+    name: 'Eternal Sovereign',
+    titleReward: 'Eternal Sovereign',
+    description: 'Reach Floor 50 in the Endless Spire.',
+  },
 ];
 
 export const ACHIEVEMENT_BY_ID: Record<AchievementId, AchievementDef> =
@@ -116,6 +134,9 @@ export function evaluateAchievementProgress(
     abyss_conqueror: Boolean(char.abyssConquered),
     lore_seeker: obelisks.size >= 10,
     soulbound: Boolean(char.spouseCompanionId),
+    spire_ascendant: (slot.spireHighestFloor ?? 0) >= 10,
+    abyssal_climber: (slot.spireHighestFloor ?? 0) >= 25,
+    eternal_sovereign: (slot.spireHighestFloor ?? 0) >= 50,
   };
 }
 

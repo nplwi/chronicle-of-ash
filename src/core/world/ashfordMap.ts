@@ -88,7 +88,11 @@ export type EntityKind =
   | 'estate_hearth'
   | 'ancient_obelisk'
   | 'arena_master'
-  | 'night_broker';
+  | 'night_broker'
+  | 'spire_gate'
+  | 'spire_stairs'
+  | 'spire_shrine'
+  | 'spire_chest';
 
 export interface WorldEntity {
   id: string;

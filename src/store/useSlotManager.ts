@@ -38,6 +38,7 @@ import type {
   RaceId,
   SaveSlotData,
   SlotId,
+  SpireRecord,
   StatKey,
 } from '../core/types/saveSlot';
 
@@ -141,6 +142,7 @@ export interface SlotManagerState {
   }) => Promise<void>;
   recordPlayerDefeat: () => Promise<void>;
   retireActiveCharacter: (dynastyName?: string) => Promise<void>;
+  recordSpireFloor: (floor: number) => Promise<void>;
   updateSlot: (updater: (slot: SaveSlotData) => SaveSlotData) => Promise<void>;
 }
 
@@ -1032,6 +1034,80 @@ export const useSlotManager = create<SlotManagerState>((setState, getState) => {
       slots: { ...state.slots, [updated.slotId]: updated },
     }));
     await persistSlot(updated.slotId);
+  },
+
+  recordSpireFloor: async (floor) => {
+    const { activeSlot, compendium } = getState();
+    if (!activeSlot || floor < 1) return;
+
+    const prevBest = activeSlot.spireHighestFloor ?? 0;
+    const nextBest = Math.max(prevBest, floor);
+    const nextCheckpoint = Math.max(
+      activeSlot.spireCheckpoint ?? 0,
+      Math.floor(nextBest / 10) * 10
+    );
+
+    const candidateSlot: SaveSlotData = {
+      ...activeSlot,
+      spireHighestFloor: nextBest,
+      spireCheckpoint: nextCheckpoint,
+    };
+
+    const { slot: updated, newlyUnlocked } = applyAchievementUnlocks(
+      candidateSlot,
+      compendium
+    );
+
+    const prevRecords = [...(compendium.spireRecords ?? [])];
+    const charKey = `${activeSlot.character.characterId ?? activeSlot.character.name}-g${activeSlot.character.generation ?? 1}`;
+    const existingIdx = prevRecords.findIndex((r) => r.id === charKey);
+    const newRec: SpireRecord = {
+      id: charKey,
+      characterName: activeSlot.character.name,
+      generation: activeSlot.character.generation ?? 1,
+      race: activeSlot.character.race,
+      floor: nextBest,
+      dayReached: activeSlot.worldState.day,
+      timestamp: new Date().toISOString(),
+    };
+    if (existingIdx >= 0) {
+      if (nextBest > prevRecords[existingIdx].floor) {
+        prevRecords[existingIdx] = newRec;
+      }
+    } else {
+      prevRecords.push(newRec);
+    }
+    prevRecords.sort((a, b) => b.floor - a.floor || a.dayReached - b.dayReached);
+    const topRecords = prevRecords.slice(0, 10);
+
+    const nextCompendium: CompendiumData = {
+      ...compendium,
+      spireBestFloor: Math.max(compendium.spireBestFloor ?? 0, nextBest),
+      spireRecords: topRecords,
+      ...(newlyUnlocked.length > 0
+        ? {
+            unlockedAchievements: Array.from(
+              new Set([
+                ...(compendium.unlockedAchievements ?? []),
+                ...newlyUnlocked.map((a) => a.id),
+              ])
+            ),
+          }
+        : {}),
+    };
+
+    setState((state) => ({
+      activeSlot: updated,
+      slots: { ...state.slots, [updated.slotId]: updated },
+      compendium: nextCompendium,
+      achievementToasts:
+        newlyUnlocked.length > 0
+          ? [...state.achievementToasts, ...newlyUnlocked]
+          : state.achievementToasts,
+    }));
+
+    await persistSlot(updated.slotId);
+    await persistCompendium();
   },
 
   retireActiveCharacter: async (dynastyName) => {

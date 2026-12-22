@@ -3,6 +3,7 @@ import { sfxEngine } from '../../core/audio/sfxEngine';
 import { RACIAL_QUEST_BY_NPC_ID } from '../../core/data/quests';
 import { SKILL_BY_ID } from '../../core/data/skills';
 import type { DerivedStats } from '../../core/engine/derivedStats';
+import { getSpireFloorConfig } from '../../core/engine/sandboxEngine';
 import {
   generateDungeonFloor,
   type DartEmitter,
@@ -178,6 +179,14 @@ interface GameWorldCanvasProps {
   virtualMoveRef?: MutableRefObject<{ x: number; y: number }>;
   activeArena?: { tier: ArenaTier; wave: number; totalWaves: number } | null;
   onArenaWaveClear?: () => void;
+  activeSpire?: {
+    floor: number;
+    cleared: boolean;
+    chestClaimed: boolean;
+    shrineUsed: boolean;
+    boon: 'dmg' | 'def' | null;
+  } | null;
+  onSpireFloorClear?: () => void;
   onAssaultTownNpc?: (npcName: string) => void;
   onCombatStateChange?: (inCombat: boolean) => void;
   onSkillCooldownsChange?: (cds: Record<string, number>) => void;
@@ -522,6 +531,8 @@ export function GameWorldCanvas({
   virtualMoveRef,
   activeArena,
   onArenaWaveClear,
+  activeSpire,
+  onSpireFloorClear,
   onAssaultTownNpc,
   onCombatStateChange,
   onSkillCooldownsChange,
@@ -609,6 +620,7 @@ export function GameWorldCanvas({
     keys: new Set<string>(),
     lastNearbyId: null as string | null,
     arenaWaveCleared: false,
+    spireFloorCleared: false,
     wasInArena: false,
     pendingSpawn: null as { tx: number; ty: number } | null,
   });
@@ -652,6 +664,8 @@ export function GameWorldCanvas({
     virtualMoveRef,
     activeArena,
     onArenaWaveClear,
+    activeSpire,
+    onSpireFloorClear,
     onAssaultTownNpc,
     onCombatStateChange,
     onSkillCooldownsChange,
@@ -707,6 +721,8 @@ export function GameWorldCanvas({
     virtualMoveRef,
     activeArena,
     onArenaWaveClear,
+    activeSpire,
+    onSpireFloorClear,
     onAssaultTownNpc,
     onCombatStateChange,
     onSkillCooldownsChange,
@@ -892,6 +908,67 @@ export function GameWorldCanvas({
       .filter((m): m is ActiveMonster => Boolean(m));
   }, [activeArena?.tier, activeArena?.wave, activeArena?.totalWaves, zoneId]);
 
+  // Endless Spire Floor Spawner
+  useEffect(() => {
+    const st = stateRef.current;
+    if (zoneId !== 'endless_spire' || !activeSpire) {
+      st.spireFloorCleared = false;
+      return;
+    }
+    st.spireFloorCleared = activeSpire.cleared;
+    st.x = 16.0 * TILE_SIZE;
+    st.y = 19.5 * TILE_SIZE;
+    st.projectiles = [];
+
+    if (activeSpire.cleared) {
+      st.monsters = [];
+      return;
+    }
+
+    const cfg = getSpireFloorConfig(activeSpire.floor);
+    const atkAffixMult = cfg.affix?.id === 'scorched_air' ? 1.15 : 1;
+    st.monsters = cfg.enemyIds
+      .map((archId, idx) => {
+        const baseArch = MONSTER_ARCHETYPES[archId];
+        if (!baseArch) return null;
+        const isBoss = cfg.isBossFloor && idx === 0;
+        const arch: MonsterArchetype = {
+          ...baseArch,
+          name: isBoss ? cfg.biome.bossName : baseArch.name,
+          level: Math.max(baseArch.level, activeSpire.floor * 2),
+          maxHp: Math.round(baseArch.maxHp * cfg.hpScale * (isBoss ? 2.2 : 1)),
+          damage: Math.round(
+            baseArch.damage * cfg.atkScale * atkAffixMult * (isBoss ? 1.25 : 1)
+          ),
+          radius: isBoss ? Math.round(baseArch.radius * 1.35) : baseArch.radius,
+          isBoss: isBoss || baseArch.isBoss,
+        };
+        const sx = (8 + (idx % 4) * 5) * TILE_SIZE;
+        const sy = (8 + Math.floor(idx / 4) * 4) * TILE_SIZE;
+        return {
+          uid: `spire-f${activeSpire.floor}-${idx}`,
+          archetype: arch,
+          spawnX: sx,
+          spawnY: sy,
+          x: sx,
+          y: sy,
+          vx: 0,
+          vy: 0,
+          hp: arch.maxHp,
+          patrolAngle: 0,
+          patrolTimer: 0.5,
+          windupTimer: 0,
+          cooldownTimer: 0.6,
+          hitFlash: 0,
+          respawnTimer: 999,
+          facingRight: true,
+          isMoving: false,
+          slowTimer: 0,
+        };
+      })
+      .filter((m): m is ActiveMonster => Boolean(m));
+  }, [activeSpire?.floor, activeSpire?.cleared, zoneId]);
+
   useEffect(() => {
     const onResize = () => {
       setViewport({
@@ -984,8 +1061,18 @@ export function GameWorldCanvas({
       const holyMult =
         ds.weaponEnchantment === 'holy' && isUndeadOrDemon ? 1.5 : 1;
       if (Math.hypot(hitX - m.x, hitY - m.y) <= m.archetype.radius + 20) {
-        const isCrit = Math.random() * 100 < ds.critChancePct;
-        const dmg = Math.round(ds.meleeDamage * holyMult * (isCrit ? 1.65 : 1));
+        const spireCfg =
+          st.zoneId === 'endless_spire' && propsRef.current.activeSpire
+            ? getSpireFloorConfig(propsRef.current.activeSpire.floor)
+            : null;
+        const spireCritBonus = spireCfg?.affix?.id === 'blood_frenzy' ? 20 : 0;
+        const spireDmgMult =
+          (propsRef.current.activeSpire?.boon === 'dmg' ? 1.15 : 1) *
+          (spireCfg?.affix?.id === 'scorched_air' ? 1.15 : 1);
+        const isCrit = Math.random() * 100 < ds.critChancePct + spireCritBonus;
+        const dmg = Math.round(
+          ds.meleeDamage * holyMult * spireDmgMult * (isCrit ? 1.65 : 1)
+        );
         damageMonster(m, dmg, isCrit, dirVec.dx * 110, dirVec.dy * 110);
         if (ds.weaponEnchantment === 'frost') {
           m.slowTimer = 2.5;
@@ -1797,6 +1884,24 @@ export function GameWorldCanvas({
         p.onArenaWaveClear?.();
       }
 
+      if (
+        st.zoneId === 'endless_spire' &&
+        p.activeSpire &&
+        !st.spireFloorCleared &&
+        st.monsters.length > 0 &&
+        st.monsters.every((m) => m.hp <= 0)
+      ) {
+        st.spireFloorCleared = true;
+        st.feedbacks.push({
+          x: st.x,
+          y: st.y - 28,
+          text: `Floor ${p.activeSpire.floor} Cleared!`,
+          color: '#F7D046',
+          life: 1.6,
+        });
+        p.onSpireFloorClear?.();
+      }
+
       function applyHitToPlayer(rawDamage: number) {
         if (Math.random() * 100 < p.derivedStats.dodgeChancePct) {
           st.feedbacks.push({
@@ -1808,9 +1913,10 @@ export function GameWorldCanvas({
           });
           return;
         }
+        const boonDefMult = p.activeSpire?.boon === 'def' ? 0.85 : 1;
         const mitigated = Math.max(
           1,
-          rawDamage - Math.floor(p.derivedStats.defense * 0.65)
+          Math.round((rawDamage - Math.floor(p.derivedStats.defense * 0.65)) * boonDefMult)
         );
         st.feedbacks.push({
           x: st.x,
@@ -2232,6 +2338,25 @@ export function GameWorldCanvas({
         ) {
           continue;
         }
+        if (
+          st.zoneId === 'endless_spire' &&
+          ((entity.kind === 'spire_chest' &&
+            !(
+              p.activeSpire &&
+              p.activeSpire.floor % 5 === 0 &&
+              p.activeSpire.cleared &&
+              !p.activeSpire.chestClaimed
+            )) ||
+            (entity.kind === 'spire_shrine' &&
+              !(
+                p.activeSpire &&
+                p.activeSpire.floor % 5 === 0 &&
+                p.activeSpire.cleared &&
+                !p.activeSpire.shrineUsed
+              )))
+        ) {
+          continue;
+        }
         const d = Math.hypot(
           st.x - entity.tx * TILE_SIZE,
           st.y - entity.ty * TILE_SIZE
@@ -2416,6 +2541,26 @@ export function GameWorldCanvas({
                 entity.id === 'estate_hearth'
               ) {
                 return Boolean(p.estateUpgrades?.artisan_workshop);
+              }
+              return true;
+            })
+            .filter((entity) => {
+              if (zone.id !== 'endless_spire') return true;
+              if (entity.kind === 'spire_chest') {
+                return Boolean(
+                  p.activeSpire &&
+                    p.activeSpire.floor % 5 === 0 &&
+                    p.activeSpire.cleared &&
+                    !p.activeSpire.chestClaimed
+                );
+              }
+              if (entity.kind === 'spire_shrine') {
+                return Boolean(
+                  p.activeSpire &&
+                    p.activeSpire.floor % 5 === 0 &&
+                    p.activeSpire.cleared &&
+                    !p.activeSpire.shrineUsed
+                );
               }
               return true;
             })
@@ -2914,15 +3059,23 @@ export function GameWorldCanvas({
         }
 
         // 2. Time-of-Day, Biome & Event Ambient Lighting Overlay
+        const isSpire = zone.id === 'endless_spire';
+        const spireConfig =
+          isSpire && p.activeSpire
+            ? getSpireFloorConfig(p.activeSpire.floor)
+            : null;
         const isDungeon =
           zone.id.startsWith('dungeon_') ||
           zone.id === 'forgotten_crypt' ||
           zone.id === 'abyssal_sanctum' ||
-          zone.id === 'ashford_sewers';
+          zone.id === 'ashford_sewers' ||
+          isSpire;
         const isNocturnia = zone.id === 'nocturnia';
 
         let ambientTint: string | null = null;
-        if (isDungeon) {
+        if (spireConfig) {
+          ambientTint = spireConfig.biome.ambientTint;
+        } else if (isDungeon) {
           ambientTint = 'rgba(10, 10, 16, 0.55)';
         } else if (isNocturnia) {
           ambientTint = 'rgba(36, 16, 54, 0.36)';
@@ -2973,8 +3126,9 @@ export function GameWorldCanvas({
 
           // Player Personal Light Aura (~3.5-tile radius, brighter with fire weapon or inside dungeons)
           const hasFireWeapon = p.derivedStats.weaponEnchantment === 'fire';
+          const isSpireGloom = spireConfig?.affix?.id === 'gloom';
           const playerLightRadius =
-            (hasFireWeapon || isDungeon ? 124 : 112) +
+            (isSpireGloom ? 84 : hasFireWeapon || isDungeon ? 124 : 112) +
             (p.derivedStats.petLightBonus ?? 0);
           const playerInner =
             hasFireWeapon || isDungeon

@@ -1243,3 +1243,206 @@ export function marryCompanion(
     ].slice(0, 100),
   };
 }
+
+// ==========================================
+// ENDLESS SPIRE / ABYSSAL TOWER
+// ==========================================
+export interface SpireBiomeTheme {
+  id: string;
+  name: string;
+  ambientTint: string;
+  floorTint: string;
+  enemyPool: string[];
+  bossArchetypeId: string;
+  bossName: string;
+}
+
+export const SPIRE_BIOMES: SpireBiomeTheme[] = [
+  {
+    id: 'ash_stone',
+    name: 'Ash Stone',
+    ambientTint: 'rgba(18, 15, 16, 0.36)',
+    floorTint: 'rgba(120, 110, 102, 0.14)',
+    enemyPool: ['ash_slime', 'goblin_scout', 'forest_bandit', 'dire_wolf'],
+    bossArchetypeId: 'crag_ogre',
+    bossName: 'Spire Warden: Ash Colossus',
+  },
+  {
+    id: 'crystal_cavern',
+    name: 'Subterranean Crystal',
+    ambientTint: 'rgba(16, 28, 52, 0.40)',
+    floorTint: 'rgba(72, 136, 210, 0.16)',
+    enemyPool: ['stone_golem', 'dire_wolf', 'goblin_scout'],
+    bossArchetypeId: 'stone_golem',
+    bossName: 'Spire Warden: Prism Sentinel',
+  },
+  {
+    id: 'bone_ruins',
+    name: 'Bone Ruins',
+    ambientTint: 'rgba(28, 22, 34, 0.44)',
+    floorTint: 'rgba(188, 176, 154, 0.14)',
+    enemyPool: ['giant_rat', 'forest_bandit', 'crag_ogre'],
+    bossArchetypeId: 'minotaur',
+    bossName: 'Spire Warden: Ossuary Ravager',
+  },
+  {
+    id: 'demon_magma',
+    name: 'Demon Magma',
+    ambientTint: 'rgba(64, 18, 14, 0.40)',
+    floorTint: 'rgba(218, 86, 36, 0.16)',
+    enemyPool: ['crag_ogre', 'wyvern', 'lesser_demon'],
+    bossArchetypeId: 'lesser_demon',
+    bossName: 'Spire Warden: Cinder Baron',
+  },
+  {
+    id: 'abyssal_void',
+    name: 'Abyssal Void',
+    ambientTint: 'rgba(14, 8, 28, 0.50)',
+    floorTint: 'rgba(130, 58, 175, 0.16)',
+    enemyPool: ['lesser_demon', 'minotaur', 'wyvern'],
+    bossArchetypeId: 'archdemon_boss',
+    bossName: 'Spire Warden: Void Sovereign',
+  },
+];
+
+export interface SpireAffix {
+  id: 'scorched_air' | 'blood_frenzy' | 'gloom';
+  name: string;
+  description: string;
+}
+
+export const SPIRE_AFFIXES: SpireAffix[] = [
+  {
+    id: 'scorched_air',
+    name: 'Scorched Air',
+    description: '+15% Attack Damage for enemies and hero.',
+  },
+  {
+    id: 'blood_frenzy',
+    name: 'Blood Frenzy',
+    description: '+20% Crit Chance for all strikes.',
+  },
+  {
+    id: 'gloom',
+    name: 'Abyssal Gloom',
+    description: 'Narrower torchlight visibility inside the Spire.',
+  },
+];
+
+export interface SpireFloorConfig {
+  floor: number;
+  isBossFloor: boolean;
+  biome: SpireBiomeTheme;
+  affix: SpireAffix | null;
+  enemyCount: number;
+  hpScale: number;
+  atkScale: number;
+  enemyIds: string[];
+}
+
+export function getSpireFloorConfig(floor: number): SpireFloorConfig {
+  const safeFloor = Math.max(1, floor);
+  const blockIdx = Math.floor((safeFloor - 1) / 5);
+  const biome = SPIRE_BIOMES[blockIdx % SPIRE_BIOMES.length];
+  const isBossFloor = safeFloor % 5 === 0;
+  const affix =
+    safeFloor >= 6
+      ? SPIRE_AFFIXES[(blockIdx - 1) % SPIRE_AFFIXES.length]
+      : null;
+
+  const hpScale = 1 + 0.08 * safeFloor;
+  const atkScale = 1 + 0.05 * safeFloor;
+
+  if (isBossFloor) {
+    return {
+      floor: safeFloor,
+      isBossFloor: true,
+      biome,
+      affix,
+      enemyCount: 3,
+      hpScale,
+      atkScale,
+      enemyIds: [
+        biome.bossArchetypeId,
+        biome.enemyPool[0] ?? 'goblin_scout',
+        biome.enemyPool[1] ?? 'dire_wolf',
+      ],
+    };
+  }
+
+  const enemyCount = Math.min(8, 4 + Math.floor((safeFloor % 5) + safeFloor / 12));
+  const enemyIds: string[] = [];
+  for (let i = 0; i < enemyCount; i++) {
+    enemyIds.push(biome.enemyPool[(i + safeFloor) % biome.enemyPool.length]);
+  }
+
+  return {
+    floor: safeFloor,
+    isBossFloor: false,
+    biome,
+    affix,
+    enemyCount,
+    hpScale,
+    atkScale,
+    enemyIds,
+  };
+}
+
+export function claimSpireBossChest(
+  slot: SaveSlotData,
+  floor: number
+): { slot: SaveSlotData; rewardSummary: string } {
+  const gold = 80 + floor * 25;
+  const merit = 15 + Math.floor(floor / 5) * 8;
+  const xp = 100 + floor * 15;
+
+  const catalystPool = [
+    'monster_core',
+    'blood_vial',
+    'cursed_skull',
+    'ancient_core',
+    'cursed_relic',
+    'ogre_mutagen',
+    'minotaur_horn',
+  ];
+  const gearPool = [
+    'steel_greatsword',
+    'steel_vambraces',
+    'steel_plate_greaves',
+    'elven_swiftboots',
+    'dwarven_full_helm',
+    'archmage_circlet',
+  ];
+  const dropId =
+    Math.random() < 0.65
+      ? catalystPool[Math.floor(Math.random() * catalystPool.length)]
+      : gearPool[Math.floor(Math.random() * gearPool.length)];
+  const tpl = ITEM_TEMPLATES[dropId];
+
+  let nextItems = [...slot.inventory.items];
+  if (tpl) {
+    nextItems = mergeInventoryItem(nextItems, { ...tpl, quantity: 1 }, slot.slotId);
+  }
+
+  let updated: SaveSlotData = {
+    ...slot,
+    inventory: {
+      ...slot.inventory,
+      items: nextItems,
+    },
+  };
+
+  updated = applyWorldOutcome(updated, {
+    goldDelta: gold,
+    xpDelta: xp,
+    renownDelta: 10,
+    category: 'combat',
+    chronicleText: `Opened Spire Floor ${floor} Boss Chest: +${gold}g, +${merit} Merit${tpl ? `, and ${tpl.name}` : ''}.`,
+  });
+  updated = awardGuildMerit(updated, merit, `Spire Floor ${floor} Warden`);
+
+  return {
+    slot: updated,
+    rewardSummary: `+${gold}g · +${merit} Guild Merit${tpl ? ` · ${tpl.name}` : ''}`,
+  };
+}
